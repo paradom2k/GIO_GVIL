@@ -12,11 +12,11 @@ The project was developed on the **4Seasons** driving sequences and the **GREAT*
 
 Three demo videos are provided:
 
-- [Quick start](https://github.com/paradom2k/GIO_GVIL/releases/download/v1.0.0/quick%20start.mp4):
+- [Quick start](https://github.com/paradom2k/GIO_GVIL/releases/download/video/quick%20start.mp4):
   running the GREAT dataset with the prebuilt executables.
-- [Build with MSVC](https://github.com/paradom2k/GIO_GVIL/releases/download/v1.0.0/build%20with%20MSVC.mp4):
+- [Build with MSVC](https://github.com/paradom2k/GIO_GVIL/releases/download/video/build%20with%20MSVC.mp4):
   building from scratch on a Windows 11 virtual machine with MSVC.
-- [Build with MinGW-w64](https://github.com/paradom2k/GIO_GVIL/releases/download/v1.0.0/build%20with%20mingw64.mp4):
+- [Build with MinGW-w64](https://github.com/paradom2k/GIO_GVIL/releases/download/video/build%20with%20mingw64.mp4):
   building from scratch on a Windows 11 virtual machine with MinGW-w64.
 
 ### Download
