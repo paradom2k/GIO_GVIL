@@ -5,10 +5,10 @@ This tree targets **Windows x64** and can be built with two independent toolchai
 * **Route A - MSVC (Visual Studio 2022)**; this is the toolchain used for the shipped `bin/` bundle.
 * **Route B - MinGW-w64 GCC 13.2.0**; builds the same `gio_run.exe` and `gio_ui.exe`.
 
-Both routes need only the compiler, CMake (3.20 or newer, Ninja generator recommended), and Ninja.
-OpenCV, Eigen, Boost-compatible headers, GLFW, ORB-SLAM3, DBoW2, g2o and Sophus are bundled under
-`thirdparty/`; CMake resolves them with paths relative to the repository root.  No separate
-dependency installation or `-DGIO_*` path override is required.  The dataset is not included.
+Both routes need only the compiler and CMake (3.20 or newer).  Ninja 1.12.1, OpenCV, Eigen,
+Boost-compatible headers, GLFW, ORB-SLAM3, DBoW2, g2o and Sophus are bundled under `thirdparty/`;
+CMake resolves them with paths relative to the repository root.  No separate dependency installation
+or `-DGIO_*` path override is required.  The dataset is not included.
 CMake copies `thirdparty/orbslam3/` into the build directory and applies
 `patches/orbslam3/overlay/` there, so the checked-in upstream tree is never modified.
 
@@ -19,7 +19,7 @@ CMake copies `thirdparty/orbslam3/` into the build directory and applies
 |Compiler|Visual Studio 2022, MSVC 14.44, x64|GCC 13.2.0, `x86_64-posix-seh`|
 |Compiler location|`vcvars64.bat` from the Visual Studio installation|the MinGW `bin` directory in `PATH`|
 |CMake|CMake 3.20+ in `PATH`|same|
-|Generator / Ninja|Ninja in `PATH`|Ninja in `PATH`|
+|Generator / Ninja|Ninja 1.12.1 bundled (`thirdparty/ninja/ninja.exe`)|same bundled Ninja|
 |OpenCV|4.6.0, bundled MSVC headers, import libs and DLLs|4.6.0, bundled MinGW headers, import libs and DLLs|
 |Eigen|3.3.5 headers, bundled|same bundled headers|
 |Boost|compatibility headers, bundled|same bundled headers|
@@ -43,7 +43,12 @@ compiler-matching OpenCV and GLFW trees automatically:
 |`GIO_BOOST_ROOT`|`thirdparty/boost`|Boost-compatible headers used by DBoW2 serialization|
 |`GIO_GLFW_ROOT`|`thirdparty/glfw/msvc` (MSVC) or `thirdparty/glfw/mingw` (MinGW)|`include/GLFW/glfw3.h` and the GLFW library under `lib/`|
 
-Override any of these with `-DGIO_<NAME>=<path>` only when substituting a different dependency tree.
+Ninja 1.12.1 is bundled as `thirdparty/ninja/ninja.exe`.  When `-G Ninja` is selected and no usable
+`CMAKE_MAKE_PROGRAM` is supplied, CMake uses this binary automatically; pass
+`-DCMAKE_MAKE_PROGRAM=<path>` only to substitute another Ninja.  No Ninja installation or `PATH`
+entry is required.
+
+Override any cache variable with `-DGIO_<NAME>=<path>` only when substituting a different dependency tree.
 `-DGIO_BUILD_UI=OFF` skips GLFW and `gio_ui` entirely and builds only the headless `gio_run.exe`.
 ORB-SLAM3, DBoW2, g2o and Sophus are bundled under `thirdparty/orbslam3/`; no ROS, Pangolin or OpenSSL
 installation is required.
@@ -96,15 +101,15 @@ build\gio_ui.exe --self-test
 
 ## Route B: MinGW-w64 (GCC)
 
-This route was tested with GCC 13.2.0 (`x86_64-posix-seh`) and CMake 3.31 using Ninja.  Install only
-the MinGW-w64 toolchain and make its `bin` directory available on `PATH`; OpenCV and GLFW are the
-bundled MinGW builds under `thirdparty/opencv/mingw` and `thirdparty/glfw/mingw`, matching this
-compiler.
+This route was tested with GCC 13.2.0 (`x86_64-posix-seh-ucrt`) and CMake 3.31 using Ninja.  Install
+only the MinGW-w64 toolchain and CMake, and make the MinGW `bin` directory available on `PATH`.
+Ninja, OpenCV and GLFW are bundled; the MinGW OpenCV and GLFW trees under `thirdparty/opencv/mingw`
+and `thirdparty/glfw/mingw` match this compiler.
 
 ```bat
 cd /d <repo-root>
 
-set "PATH=<path-to-mingw-bin>;<path-to-ninja-bin>;%PATH%"
+set "PATH=<path-to-mingw-bin>;%PATH%"
 set "TMP=%CD%\build_mingw\tmp"
 set "TEMP=%TMP%"
 if not exist "%TMP%" mkdir "%TMP%"

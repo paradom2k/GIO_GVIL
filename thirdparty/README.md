@@ -15,6 +15,7 @@ libraries required to build; the license texts are in `thirdparty/licenses/`.
 | Eigen | 3.3.5 | MPL-2.0 (some modules BSD-3-Clause) | `thirdparty/eigen/eigen3/` (headers) |
 | Boost-compatible headers | project subset | BSL-1.0 | `thirdparty/boost/boost/` (DBoW2 serialization interfaces) |
 | GLFW | 3.2.1 (MSVC) / 3.3.9 (MinGW) | zlib/libpng | `thirdparty/glfw/msvc/` and `thirdparty/glfw/mingw/` (headers and libraries) |
+| Ninja | 1.12.1 | Apache-2.0 | `thirdparty/ninja/ninja.exe` (Windows x64 build tool) |
 
 Upstream projects:
 
@@ -26,6 +27,7 @@ Upstream projects:
 - Eigen — <https://gitlab.com/libeigen/eigen>
 - Boost — <https://www.boost.org/>
 - GLFW — <https://www.glfw.org/>
+- Ninja — <https://github.com/ninja-build/ninja>
 
 `thirdparty/orbslam3/` is kept byte-identical to upstream apart from the added
 `Thirdparty/DBoW2/LICENSE.txt` (the upstream DBoW2 repository does not ship the file its headers refer to).
@@ -38,7 +40,7 @@ MLPnP, DBoW2's DUtils/DLib, and a public-domain bit-counting snippet.  Those not
 
 ## Toolchain dependencies (not vendored)
 
-The compilers, CMake/Ninja and their runtime libraries are supplied by the build environment:
+The compilers, CMake and their runtime libraries are supplied by the build environment; Ninja is bundled:
 
 | Component | Version used | License | Notes |
 | --- | --- | --- | --- |
@@ -47,7 +49,8 @@ The compilers, CMake/Ninja and their runtime libraries are supplied by the build
 
 CMake locates the bundled dependency trees relative to the repository root; the cache variables
 `GIO_OPENCV_ROOT`, `GIO_EIGEN_ROOT`, `GIO_EIGEN_PARENT`, `GIO_BOOST_ROOT` and `GIO_GLFW_ROOT` can
-override those locations for a custom build.  See `BUILD.md`.
+override those locations for a custom build.  CMake selects `thirdparty/ninja/ninja.exe` automatically
+when the Ninja generator is used; see `BUILD.md` for details.
 
 ### Algorithm references (not vendored)
 

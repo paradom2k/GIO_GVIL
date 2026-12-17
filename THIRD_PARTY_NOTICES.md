@@ -19,6 +19,7 @@ closed-source distribution, have counsel review the obligations and the compatib
 |Eigen|3.3.5|MPL-2.0; some modules BSD-3-Clause|`thirdparty/eigen/eigen3/`|© 2008-2017 Gael Guennebaud, Benoit Jacob, Jitse Niesen and contributors|
 |Boost-compatible headers|project subset|BSL-1.0|`thirdparty/boost/boost/`|Project compatibility subset for the Boost interfaces used by DBoW2; license text in `thirdparty/licenses/`|
 |GLFW|3.2.1 (MSVC) / 3.3.9 (MinGW)|zlib/libpng|`thirdparty/glfw/msvc/`, `thirdparty/glfw/mingw/`|© 2002-2006 Marcus Geelnard; © 2006-2019 Camilla Löwy|
+|Ninja|1.12.1 (Windows x64 binary)|Apache-2.0|`thirdparty/ninja/ninja.exe`|© 2011 Google Inc. and Ninja contributors|
 
 ORB-SLAM3's `Thirdparty` also contains its own modified copies of DBoW2, g2o and Sophus.  The copies are
 part of the ORB-SLAM3 distribution; their upstream projects are credited in ORB-SLAM3's
@@ -55,7 +56,7 @@ upstream code.
 |Windows SDK / MSVC runtime|build toolchain|Microsoft terms|Windows build and runtime DLLs|
 |MinGW-w64 GCC runtime|GCC 13.2.0|GPL with runtime exception|Windows build and MinGW runtime DLLs|
 
-The compiler, OpenMP runtime, Windows SDK and C/C++ runtime libraries are supplied by the build environment and are not copied into this repository.  OpenCV, Eigen, GLFW and the Boost-compatible headers are vendored under `thirdparty/`; their license texts (and OpenCV's bundled third-party notices) are in `thirdparty/licenses/`.  If you distribute a binary, include the applicable notices and the Microsoft runtime terms in addition to GPLv3's source requirement.
+The compiler, OpenMP runtime, Windows SDK and C/C++ runtime libraries are supplied by the build environment and are not copied into this repository.  Ninja, OpenCV, Eigen, GLFW and the Boost-compatible headers are vendored under `thirdparty/`; their license texts (and OpenCV's bundled third-party notices) are in `thirdparty/licenses/`.  If you distribute a binary, include the applicable notices and the Microsoft runtime terms in addition to GPLv3's source requirement.
 
 ### Algorithm references (not vendored, not a build dependency)
 
@@ -84,6 +85,7 @@ estimation,” *Journal of Geodesy*, 79, 552–565, 2005.
 |Eigen|MPL-2.0|Yes|MPL-2.0 is GPLv3-compatible; file-level copyleft, keep Eigen source notices.|
 |Boost|BSL-1.0|Yes|Permissive; keep the license text.|
 |GLFW|zlib/libpng|Yes|Permissive; keep the notice.|
+|Ninja|Apache-2.0|Yes|Apache-2.0 is GPLv3-compatible; keep the license and notices.|
 |DBoW2|BSD-style with author notification|Yes in practice, with an extra obligation — see below|Keep the license and notify the author of redistribution.|
 |RTKLIB (algorithm reference only)|BSD-2-Clause|Yes|Keep the copyright/license notice in `thirdparty/licenses/RTKLIB-LICENSE.txt`; no RTKLIB source is distributed.|
 
@@ -132,7 +134,7 @@ build scripts needed to reproduce the binaries.  Publishing the repository at th
 revision satisfies this for a source release; for a binary release, link to or ship that source.
 4. Keep copyright notices and the GPLv3 change notices in the overlay.
 5. Notify the DBoW2 author of redistribution as required by its condition 3.
-6. The bundled OpenCV trees include OpenCV binaries; keep their licenses and `thirdparty/licenses/opencv/`.  If you ship MSVC/OpenMP runtime DLLs, include Microsoft's redistributable terms.
+6. The bundled OpenCV and Ninja trees include binaries; keep their licenses and `thirdparty/licenses/opencv/`.  If you ship MSVC/OpenMP runtime DLLs, include Microsoft's redistributable terms.
 7. Keep the RTKLIB BSD-2-Clause notice when redistributing `src/gnss/lambda.h`; no RTKLIB source
 is included.
 8. Do not add restrictions that contradict GPLv3.  If you need a closed-source distribution, contact the
@@ -152,6 +154,7 @@ their images, bags, LiDAR, IMU or ground truth without checking the dataset term
 * `thirdparty/licenses/Eigen-COPYING.MPL2` and `Eigen-COPYING.BSD` — Eigen (MPL-2.0 and BSD-3-Clause modules)
 * `thirdparty/licenses/Boost-LICENSE\\\\\\\_1\\\\\\\_0.txt` — Boost
 * `thirdparty/licenses/GLFW-LICENSE.md` — GLFW
+* `thirdparty/ninja/LICENSE.txt`, `thirdparty/licenses/Ninja-LICENSE.txt` — Ninja (Apache-2.0)
 * `thirdparty/licenses/RTKLIB-LICENSE.txt` — RTKLIB algorithm reference
 * `thirdparty/licenses/ORB-SLAM3-LICENSE.txt`, `DBoW2-LICENSE.txt`, `g2o-LICENSE-BSD.txt`,
 `Sophus-LICENSE.txt` — duplicate reference copies

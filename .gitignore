@@ -15,6 +15,7 @@ cmake_install.cmake
 *.dll
 !thirdparty/**/*.lib
 !thirdparty/**/*.dll
+!thirdparty/**/*.exe
 *.pdb
 *.ilk
 *.map

@@ -15,6 +15,7 @@ so a source-only checkout still carries the notices required by the licenses.
 | `Eigen-COPYING.BSD` | Eigen's BSD-3-Clause modules | upstream Eigen `COPYING.BSD` |
 | `Boost-LICENSE_1_0.txt` | Boost-compatible headers | BSL-1.0 license text; headers in `thirdparty/boost/` are a project compatibility subset |
 | `GLFW-LICENSE.md` | GLFW | upstream GLFW `LICENSE.md` |
+| `Ninja-LICENSE.txt` | Ninja 1.12.1, Apache-2.0 | upstream Ninja v1.12.1 `COPYING`; copy kept at `thirdparty/ninja/LICENSE.txt` |
 | `RTKLIB-LICENSE.txt` | RTKLIB algorithm reference (not vendored) | upstream RTKLIB 2.5.1 `license.txt` |
 
 The ORB-SLAM3, DBoW2, g2o and Sophus texts are also kept next to their source (where upstream provides

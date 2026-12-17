@@ -1,6 +1,15 @@
 # GIO_GVIL
 
 cmake_minimum_required(VERSION 3.20)
+# Prefer the bundled Ninja when the Ninja generator is selected and no program was found.
+if(CMAKE_GENERATOR MATCHES "^Ninja")
+  set(_GIO_BUNDLED_NINJA "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/ninja/ninja.exe")
+  if(EXISTS "${_GIO_BUNDLED_NINJA}" AND NOT EXISTS "${CMAKE_MAKE_PROGRAM}")
+    set(CMAKE_MAKE_PROGRAM "${_GIO_BUNDLED_NINJA}" CACHE FILEPATH "Ninja executable" FORCE)
+  endif()
+  unset(_GIO_BUNDLED_NINJA)
+endif()
+
 project(gio_gvins LANGUAGES C CXX)
 
 

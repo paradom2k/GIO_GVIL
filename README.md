@@ -117,14 +117,15 @@ are generated and ignored; the Windows x64 `bin/` bundle is shipped separately.
 
 The project targets **Windows x64 + C++14** and builds with two toolchains: **MSVC** (Visual Studio
 2022 / MSVC 14.44, the shipped `bin/` bundle) and **MinGW-w64 GCC** (GCC 13.2.0, `x86\_64-posix-seh`,
-tested with Ninja).  See `BUILD.md` for both toolchain configurations and commands.  Only the compiler,
-CMake and Ninja are needed: OpenCV, Eigen, GLFW and Boost-compatible headers are bundled under
+tested with Ninja).  See `BUILD.md` for both toolchain configurations and commands.  Only the compiler
+and CMake are needed: Ninja, OpenCV, Eigen, GLFW and Boost-compatible headers are bundled under
 `thirdparty/`, and CMake selects their paths relative to the repository root.  The code is not tied to
 Windows in principle, but the build scripts and compatibility layer are currently written for Windows.
 
 |Dependency|Version used here|License|Notes|
 |-|-|-|-|
-|CMake|3.20 or newer|BSD-3-Clause|generator: Ninja or Visual Studio|
+|CMake|3.20 or newer|BSD-3-Clause|generator: Ninja (bundled) or Visual Studio|
+|Ninja|1.12.1|Apache-2.0|bundled Windows x64 binary (`thirdparty/ninja/ninja.exe`)|
 |MSVC|Visual Studio 2022 / MSVC 14.44|Microsoft|C++14; Windows SDK required|
 |MinGW-w64 GCC|13.2.0 (`x86\_64-posix-seh`)|GPL with runtime exception|-fexceptions, big objects, libgomp|
 |OpenCV|4.6.0|Apache-2.0|bundled for MSVC and MinGW (`thirdparty/opencv/`)|
@@ -133,8 +134,8 @@ Windows in principle, but the build scripts and compatibility layer are currentl
 |GLFW|3.2.1 (MSVC) / 3.3.9 (MinGW)|zlib/libpng|bundled (`thirdparty/glfw/`); only for `gio\_ui`, set `-DGIO\_BUILD\_UI=OFF` to skip|
 |OpenMP|MSVC `/openmp:llvm` or MinGW `-fopenmp` (libgomp)|compiler/runtime|used by the SOFT2 matcher|
 
-OpenCV, Eigen, GLFW and the Boost-compatible headers are vendored under `thirdparty/`; OpenCV and GLFW
-have separate trees for MSVC and MinGW.  ORB-SLAM3, DBoW2, g2o and Sophus are vendored under
+Ninja, OpenCV, Eigen, GLFW and the Boost-compatible headers are vendored under `thirdparty/`; OpenCV
+and GLFW have separate trees for MSVC and MinGW.  ORB-SLAM3, DBoW2, g2o and Sophus are vendored under
 `thirdparty/orbslam3/`.  ORB-SLAM3 is GPLv3; see the license section below.  DBoW2, g2o and Sophus keep
 their own notices.
 
