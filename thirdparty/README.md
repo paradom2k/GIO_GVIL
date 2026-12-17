@@ -1,9 +1,9 @@
 # Third-party code and licenses
 
-GIO_GVIL uses the components below.  This directory contains the source that is vendored; the license
-texts for both vendored and external components are in `thirdparty/licenses/`.
+GIO_GVIL uses the components below.  This directory contains the vendored source, headers and
+libraries required to build; the license texts are in `thirdparty/licenses/`.
 
-## Vendored source
+## Vendored source, headers and libraries
 
 | Component | Version | License | Location |
 | --- | --- | --- | --- |
@@ -11,6 +11,10 @@ texts for both vendored and external components are in `thirdparty/licenses/`.
 | DBoW2 | ORB-SLAM3's bundled copy | BSD-style, with an author-notification condition | `thirdparty/orbslam3/Thirdparty/DBoW2/` |
 | g2o | ORB-SLAM3's bundled copy | BSD-3-Clause | `thirdparty/orbslam3/Thirdparty/g2o/` |
 | Sophus | ORB-SLAM3's bundled copy | MIT | `thirdparty/orbslam3/Thirdparty/Sophus/` |
+| OpenCV | 4.6.0 | Apache-2.0 (bundled components have their own licenses, copied under `licenses/opencv/`) | `thirdparty/opencv/msvc/` and `thirdparty/opencv/mingw/` (headers, import libs, DLLs) |
+| Eigen | 3.3.5 | MPL-2.0 (some modules BSD-3-Clause) | `thirdparty/eigen/eigen3/` (headers) |
+| Boost-compatible headers | project subset | BSL-1.0 | `thirdparty/boost/boost/` (DBoW2 serialization interfaces) |
+| GLFW | 3.2.1 (MSVC) / 3.3.9 (MinGW) | zlib/libpng | `thirdparty/glfw/msvc/` and `thirdparty/glfw/mingw/` (headers and libraries) |
 
 Upstream projects:
 
@@ -32,19 +36,18 @@ ORB-SLAM3's own source also contains permissively licensed code derived from Ope
 MLPnP, DBoW2's DUtils/DLib, and a public-domain bit-counting snippet.  Those notices are recorded in
 `thirdparty/orbslam3/Dependencies.md` and repeated in `THIRD_PARTY_NOTICES.md`.
 
-## External dependencies (not vendored)
+## Toolchain dependencies (not vendored)
 
-These are required to build and run, but are not copied into this repository.  Provide them with the
-CMake cache variables shown in the root `README.md`.
+The compilers, CMake/Ninja and their runtime libraries are supplied by the build environment:
 
-| Component | Version used | License | CMake variable |
+| Component | Version used | License | Notes |
 | --- | --- | --- | --- |
-| OpenCV | 4.6.0 | Apache-2.0 (bundled components have their own licenses, copied under `licenses/opencv/`) | `GIO_OPENCV_ROOT` |
-| Eigen | 3.3.5 | MPL-2.0 (some modules BSD-3-Clause) | `GIO_EIGEN_ROOT`, `GIO_EIGEN_PARENT` |
-| Boost | 1.86.0 | BSL-1.0 | `GIO_BOOST_ROOT` (headers only) |
-| GLFW | 3.2.1 headers / matching library | zlib/libpng | `GIO_GLFW_ROOT` |
-| OpenMP runtime | MSVC `/openmp:llvm` or platform OpenMP | compiler/runtime terms | — |
-| Windows SDK / MSVC runtime | toolchain version | Microsoft terms | — |
+| OpenMP runtime | MSVC `/openmp:llvm` or MinGW libgomp | compiler/runtime terms | SOFT2 feature matching loops |
+| Windows SDK / MSVC runtime | toolchain version | Microsoft terms | Windows build and binary runtime DLLs |
+
+CMake locates the bundled dependency trees relative to the repository root; the cache variables
+`GIO_OPENCV_ROOT`, `GIO_EIGEN_ROOT`, `GIO_EIGEN_PARENT`, `GIO_BOOST_ROOT` and `GIO_GLFW_ROOT` can
+override those locations for a custom build.  See `BUILD.md`.
 
 ### Algorithm references (not vendored)
 
@@ -52,10 +55,6 @@ CMake cache variables shown in the root `README.md`.
 of RTKLIB 2.5.1 `src/lambda.c` (BSD-2-Clause, Copyright (c) 2007-2020 T. Takasu).  RTKLIB source is not
 vendored and is not a build dependency; the license text is kept in `licenses/RTKLIB-LICENSE.txt` for the
 algorithm attribution.
-
-Why not vendor them: OpenCV and Boost are much larger than the entire GIO source tree, and shipping
-prebuilt binaries would turn a source repository into a platform-specific binary drop.  The license texts
-are included here so a source distribution still carries the required notices.
 
 ## Not used
 

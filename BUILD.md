@@ -3,11 +3,13 @@
 This tree targets **Windows x64** and can be built with two independent toolchains:
 
 * **Route A - MSVC (Visual Studio 2022)**; this is the toolchain used for the shipped `bin/` bundle.
-* **Route B - MinGW-w64 GCC 13.2.0**; builds the same `gio_run.exe` and `gio_ui.exe` against
-  MinGW-built OpenCV and GLFW.
+* **Route B - MinGW-w64 GCC 13.2.0**; builds the same `gio_run.exe` and `gio_ui.exe`.
 
-Both routes use CMake (3.20 or newer, Ninja generator recommended), C++14, and the same source tree.
-The dataset is not included. CMake copies `thirdparty/orbslam3/` into the build directory and applies
+Both routes need only the compiler, CMake (3.20 or newer, Ninja generator recommended), and Ninja.
+OpenCV, Eigen, Boost-compatible headers, GLFW, ORB-SLAM3, DBoW2, g2o and Sophus are bundled under
+`thirdparty/`; CMake resolves them with paths relative to the repository root.  No separate
+dependency installation or `-DGIO_*` path override is required.  The dataset is not included.
+CMake copies `thirdparty/orbslam3/` into the build directory and applies
 `patches/orbslam3/overlay/` there, so the checked-in upstream tree is never modified.
 
 ## Toolchain configurations at a glance
@@ -18,31 +20,32 @@ The dataset is not included. CMake copies `thirdparty/orbslam3/` into the build 
 |Compiler location|`vcvars64.bat` from the Visual Studio installation|the MinGW `bin` directory in `PATH`|
 |CMake|CMake 3.20+ in `PATH`|same|
 |Generator / Ninja|Ninja in `PATH`|Ninja in `PATH`|
-|OpenCV|4.6.0, MSVC import libraries (`GIO_OPENCV_ROOT`)|4.6.0, MinGW import libraries and runtime DLLs (`GIO_OPENCV_ROOT`)|
-|Eigen|3.3.5 headers (`GIO_EIGEN_ROOT`, `GIO_EIGEN_PARENT`)|same header-only Eigen|
-|Boost|1.86 headers only (`GIO_BOOST_ROOT`)|same headers|
-|GLFW (UI only)|3.2.1-compatible MSVC library (`GIO_GLFW_ROOT`)|3.3.9 static MinGW library (`GIO_GLFW_ROOT`)|
+|OpenCV|4.6.0, bundled MSVC headers, import libs and DLLs|4.6.0, bundled MinGW headers, import libs and DLLs|
+|Eigen|3.3.5 headers, bundled|same bundled headers|
+|Boost|compatibility headers, bundled|same bundled headers|
+|GLFW (UI only)|3.2.1-compatible MSVC library, bundled|3.3.9 static MinGW library, bundled|
 |OpenMP|`/openmp:llvm` (LLVM OpenMP runtime)|`-fopenmp` (libgomp)|
 |Build directory|`build/` (or another local directory)|`build_mingw/`|
 |Special flags handled by CMake|`/FI jo_compat.h`, `/bigobj`, `/STACK:67108864`, `/MAP`, `/O1` on three large TUs|`-include jo_compat.h`, `-fexceptions`, `-Wa,-mbig-obj`, `-Wl,--stack,67108864`, `dbghelp`, `gdi32`|
 
 The compatibility layer in `src/compat/orbslam3/` supports both MSVC and MinGW-w64 GCC.
 
-## Shared dependencies and CMake cache variables
+## Bundled dependencies and CMake variables
 
-The dependency locations depend on the reader's environment and must be supplied to CMake.  The
-following cache variables are used:
+All dependency roots default to paths relative to the repository root, and CMake picks the
+compiler-matching OpenCV and GLFW trees automatically:
 
-|Cache variable|Must contain|Example value|
+|Cache variable|Default value (relative to repository root)|Must contain|
 |-|-|-|
-|`GIO_OPENCV_ROOT`|OpenCV include headers and import libraries matching the selected toolchain|`<path-to-opencv-install>`|
-|`GIO_EIGEN_ROOT`|`Eigen/Core`|`<path-to-eigen-root>`|
-|`GIO_EIGEN_PARENT`|directory containing an `eigen3/` subdirectory (g2o includes `<eigen3/Eigen/...>`)|`<path-to-ceres-include>`|
-|`GIO_BOOST_ROOT`|Boost headers|`<path-to-boost-root>`|
-|`GIO_GLFW_ROOT`|`include/GLFW/glfw3.h` and the GLFW library under `lib/`|`<path-to-glfw-root>`|
+|`GIO_OPENCV_ROOT`|`thirdparty/opencv/msvc` (MSVC) or `thirdparty/opencv/mingw` (MinGW)|OpenCV include headers and import libraries matching the compiler|
+|`GIO_EIGEN_ROOT`|`thirdparty/eigen/eigen3`|`Eigen/Core`|
+|`GIO_EIGEN_PARENT`|`thirdparty/eigen`|an `eigen3/` subdirectory (g2o includes `<eigen3/Eigen/...>`)|
+|`GIO_BOOST_ROOT`|`thirdparty/boost`|Boost-compatible headers used by DBoW2 serialization|
+|`GIO_GLFW_ROOT`|`thirdparty/glfw/msvc` (MSVC) or `thirdparty/glfw/mingw` (MinGW)|`include/GLFW/glfw3.h` and the GLFW library under `lib/`|
 
+Override any of these with `-DGIO_<NAME>=<path>` only when substituting a different dependency tree.
 `-DGIO_BUILD_UI=OFF` skips GLFW and `gio_ui` entirely and builds only the headless `gio_run.exe`.
-ORB-SLAM3, DBoW2, g2o and Sophus are vendored under `thirdparty/orbslam3/`; no ROS, Pangolin or OpenSSL
+ORB-SLAM3, DBoW2, g2o and Sophus are bundled under `thirdparty/orbslam3/`; no ROS, Pangolin or OpenSSL
 installation is required.
 
 ## Route A: MSVC (Visual Studio 2022)
@@ -60,20 +63,12 @@ if not exist "%TMP%" mkdir "%TMP%"
 
 call "<path-to-vcvars64.bat>"
 
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release ^
-  -DGIO_OPENCV_ROOT="<path-to-opencv-install>" ^
-  -DGIO_EIGEN_ROOT="<path-to-eigen-root>" ^
-  -DGIO_EIGEN_PARENT="<path-to-ceres-include>" ^
-  -DGIO_BOOST_ROOT="<path-to-boost-root>" ^
-  -DGIO_GLFW_ROOT="<path-to-glfw-root>"
-
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target gio_run gio_ui -- -j 8
 ```
 
-Replace `<repo-root>` with the repository root and each `<path-to-...>` placeholder with the
-corresponding local installation path.  The resulting executables are `build\gio_run.exe` and
-`build\gio_ui.exe`.  The direct CMake commands above are the portable build sequence; helper scripts
-already present in the repository are optional examples.
+Replace `<repo-root>` with the repository root.  The resulting executables are `build\gio_run.exe`
+and `build\gio_ui.exe`.
 
 Notes for the MSVC route:
 
@@ -90,31 +85,21 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGIO_BUILD_UI=OFF
 cmake --build build --target gio_run -- -j 8
 ```
 
-* Before running a source build, add the OpenCV DLL directory and the LLVM OpenMP runtime directory to
-  `PATH`, for example:
+* Before running a source build, add the bundled OpenCV DLL directory and the LLVM OpenMP runtime
+  directory to `PATH`, for example:
 
 ```bat
-set "PATH=<path-to-opencv-install>\bin;<path-to-llvm-openmp-runtime>;%PATH%"
+set "PATH=%CD%\thirdparty\opencv\msvc\bin;<path-to-llvm-openmp-runtime>;%PATH%"
 build\gio_run.exe --config conf\great_campus01_gli.conf --check-only
 build\gio_ui.exe --self-test
 ```
 
 ## Route B: MinGW-w64 (GCC)
 
-This route was tested with GCC 13.2.0 (`x86_64-posix-seh`) and CMake 3.31 using Ninja.  MSVC import
-libraries cannot be linked by GCC, so OpenCV and GLFW must be built with the same MinGW toolchain
-(OpenCV 4.6.0 in particular must be configured from a path without spaces, otherwise `windres` fails
-on the RC version resource; a directory junction works).
-
-Install the following outside the repository (paths depend on the reader's environment):
-
-* toolchain: MinGW-w64 GCC 13.2.0 (`gcc`, `g++`, `windres`, runtime DLLs)
-* Ninja
-* OpenCV 4.6.0 built with the same MinGW toolchain (`include/`, `x64\mingw\lib\libopencv_*.dll.a`,
-  `x64\mingw\bin\*.dll`)
-* GLFW 3.3.9 built with MinGW (`include/GLFW/glfw3.h`, `lib\libglfw3.a`)
-
-Configure and build from the repository root:
+This route was tested with GCC 13.2.0 (`x86_64-posix-seh`) and CMake 3.31 using Ninja.  Install only
+the MinGW-w64 toolchain and make its `bin` directory available on `PATH`; OpenCV and GLFW are the
+bundled MinGW builds under `thirdparty/opencv/mingw` and `thirdparty/glfw/mingw`, matching this
+compiler.
 
 ```bat
 cd /d <repo-root>
@@ -125,22 +110,15 @@ set "TEMP=%TMP%"
 if not exist "%TMP%" mkdir "%TMP%"
 
 cmake -S . -B build_mingw -G Ninja -DCMAKE_BUILD_TYPE=Release ^
-  -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DCMAKE_RC_COMPILER=windres ^
-  -DGIO_OPENCV_ROOT="<path-to-mingw-opencv-install>" ^
-  -DGIO_EIGEN_ROOT="<path-to-eigen-root>" ^
-  -DGIO_EIGEN_PARENT="<path-to-ceres-include>" ^
-  -DGIO_BOOST_ROOT="<path-to-boost-root>" ^
-  -DGIO_GLFW_ROOT="<path-to-mingw-glfw-install>"
+  -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DCMAKE_RC_COMPILER=windres
 
 cmake --build build_mingw --target gio_run gio_ui -- -j 16
 ```
 
-Helper scripts `build_mingw/configure.bat`, `build_mingw/build.bat` and `build_mingw/build_ui.bat`
-mirror the configure/build steps; inspect and edit their dependency paths for your environment before
-using them.  At run time the GCC runtime and MinGW OpenCV DLL directories must be on `PATH`:
+At run time the GCC runtime and bundled MinGW OpenCV DLL directories must be on `PATH`:
 
 ```bat
-set "PATH=<path-to-mingw-bin>;<path-to-mingw-opencv-install>\x64\mingw\bin;%PATH%"
+set "PATH=<path-to-mingw-bin>;%CD%\thirdparty\opencv\mingw\x64\mingw\bin;%PATH%"
 build_mingw\gio_run.exe --config conf\great_campus01_gli.conf --check-only
 build_mingw\gio_ui.exe --self-test
 ```
@@ -154,7 +132,7 @@ handler and static GLFW.  `gio_files.cpp` includes `<cstring>` explicitly becaus
 
 ## Source layout
 
-* `src/`, `thirdparty/`, `patches/` - source required by the build.
+* `src/`, `thirdparty/`, `patches/` - source and bundled dependencies required by the build.
 * `conf/` - run configurations.  The dataset paths inside them are environment-specific; edit those
   paths before running.
 * `LICENSE`, `README.md`, `THIRD_PARTY_NOTICES.md`, `BUILD.md` - documentation and notices.
@@ -204,15 +182,15 @@ times to override its defaults.  `gio_ui.exe --self-test` checks the UI layout/h
 
 ## Common problems
 
-* `OpenCV headers not found` - `GIO_OPENCV_ROOT` points at the wrong directory or at an OpenCV built for
-  the other toolchain.
+* `OpenCV headers not found` - `GIO_OPENCV_ROOT` was overridden to the wrong directory, or the build
+  directory uses a different compiler than the selected bundled OpenCV tree.
 * `g2o cannot find eigen3/Eigen/Core` - `GIO_EIGEN_PARENT` must be the directory **containing**
   `eigen3/`, not the Eigen root itself.
 * `gio_ui is skipped` - GLFW was not found under `GIO_GLFW_ROOT` (expected `include/GLFW/glfw3.h` and a
   library under `lib/`).
-* `gio_ui.exe` fails with a DLL error - add the OpenCV DLL directory and, for MSVC, the LLVM OpenMP
-  runtime directory to `PATH`; for MinGW add the MinGW `bin` directory and
-  `<path-to-mingw-opencv-install>\x64\mingw\bin`.
+* `gio_ui.exe` fails with a DLL error - add the bundled OpenCV DLL directory and, for MSVC, the LLVM
+  OpenMP runtime directory to `PATH`; for MinGW add the MinGW `bin` directory and the bundled MinGW
+  OpenCV `x64\mingw\bin` directory.
 * A run immediately fails at configuration parse - a `bag`, `imu`, `lidar_dir`, or GNSS path in the conf
   does not match the local dataset location.  Edit it.
 * Linker fails on `TEMP`/`TMP` on MSVC - set both to a writable directory on the same drive as the build

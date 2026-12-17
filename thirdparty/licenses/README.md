@@ -13,7 +13,7 @@ so a source-only checkout still carries the notices required by the licenses.
 | `opencv/` | OpenCV's bundled third-party libraries | installed OpenCV `etc/licenses/` |
 | `Eigen-COPYING.MPL2` | Eigen 3.3.5, MPL-2.0 | upstream Eigen `COPYING.MPL2` |
 | `Eigen-COPYING.BSD` | Eigen's BSD-3-Clause modules | upstream Eigen `COPYING.BSD` |
-| `Boost-LICENSE_1_0.txt` | Boost 1.86.0 | upstream Boost `LICENSE_1_0.txt` |
+| `Boost-LICENSE_1_0.txt` | Boost-compatible headers | BSL-1.0 license text; headers in `thirdparty/boost/` are a project compatibility subset |
 | `GLFW-LICENSE.md` | GLFW | upstream GLFW `LICENSE.md` |
 | `RTKLIB-LICENSE.txt` | RTKLIB algorithm reference (not vendored) | upstream RTKLIB 2.5.1 `license.txt` |
 

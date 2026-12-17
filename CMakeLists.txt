@@ -34,14 +34,26 @@ if(EXISTS "${GIO_ORB_OVERLAY}")
 endif()
 
 
-set(GIO_OPENCV_ROOT "E:/jo_gvil/jo_gvil 1.0/build/opencv-install" CACHE PATH "OpenCV installation root")
-set(GIO_EIGEN_ROOT "E:/jo_gvil/jo_gvil 1.0/github_prj/GraphRTK-INS-main/src/Third-party/Eigen"
+set(GIO_THIRDPARTY "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty")
+if(MSVC)
+  set(GIO_OPENCV_DEFAULT "${GIO_THIRDPARTY}/opencv/msvc")
+  set(GIO_GLFW_DEFAULT "${GIO_THIRDPARTY}/glfw/msvc")
+elseif(MINGW)
+  set(GIO_OPENCV_DEFAULT "${GIO_THIRDPARTY}/opencv/mingw")
+  set(GIO_GLFW_DEFAULT "${GIO_THIRDPARTY}/glfw/mingw")
+else()
+  set(GIO_OPENCV_DEFAULT "${GIO_THIRDPARTY}/opencv/msvc")
+  set(GIO_GLFW_DEFAULT "${GIO_THIRDPARTY}/glfw/msvc")
+endif()
+
+set(GIO_OPENCV_ROOT "${GIO_OPENCV_DEFAULT}" CACHE PATH "OpenCV installation root")
+set(GIO_EIGEN_ROOT "${GIO_THIRDPARTY}/eigen/eigen3"
     CACHE PATH "Eigen include root (so that <Eigen/Core> resolves)")
-set(GIO_EIGEN_PARENT "E:/jo_gvil/jo_gvil 1.0/github_prj/GraphRTK-INS-main/src/Third-party/ceres/include"
+set(GIO_EIGEN_PARENT "${GIO_THIRDPARTY}/eigen"
     CACHE PATH "the directory containing eigen3/ (g2o includes eigen3/Eigen/...)")
-set(GIO_BOOST_ROOT "E:/jo_gvil/jo_gvil 1.0/github_prj/boost-boost-1.86.0" CACHE PATH "Boost headers")
-# The interactive build needs GLFW.  Same tree the rest of the workspace uses.
-set(GIO_GLFW_ROOT "E:/jo_gvil/jo_gvil 1.0/github_prj/GraphRTK-INS-main/src/Third-party/GLFW"
+# Repository Boost-compatible headers satisfy the DBoW2 serialization includes.
+set(GIO_BOOST_ROOT "${GIO_THIRDPARTY}/boost" CACHE PATH "Boost header root")
+set(GIO_GLFW_ROOT "${GIO_GLFW_DEFAULT}"
     CACHE PATH "GLFW root (include/ and lib/)")
 option(GIO_BUILD_UI "build gio_ui (needs GLFW)" ON)
 
@@ -105,8 +117,8 @@ add_library(gio_orbslam3 STATIC
 )
 
 target_include_directories(gio_orbslam3 PUBLIC
-  # compat first on purpose: it holds the stand-ins for <pangolin/pangolin.h>, <unistd.h>, <openssl/md5.h>
-  # and the Boost-serialization subset.  Found after the real thing, a stand-in is no stand-in at all.
+  # compat first on purpose: it holds the stand-ins for <pangolin/pangolin.h>, <unistd.h> and <openssl/md5.h>.
+  # Boost serialization stubs come from the vendored thirdparty/boost directory.
   "${GIO_COMPAT}"
   "${GIO_ORB}"           # the ported headers include "Thirdparty/DBoW2/..." relative to the port root
   "${GIO_ORB}/include"

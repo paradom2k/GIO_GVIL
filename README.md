@@ -104,6 +104,7 @@ inertial) are a separate ORB-SLAM3-based branch.
 |`conf/`|delivered configurations (the configuration file is the whole interface)|
 |`bin/`|prebuilt Windows x64 `gio\_run`/`gio\_ui` (MSVC) and runtime DLLs|
 |`thirdparty/orbslam3/`|unmodified upstream ORB-SLAM3 1.0 source subset|
+|`thirdparty/opencv/`, `thirdparty/eigen/`, `thirdparty/glfw/`, `thirdparty/boost/`|bundled OpenCV, Eigen, GLFW and Boost-compatible headers for both toolchains|
 |`patches/orbslam3/`|GIO's ORB-SLAM3 overlay, applied to a build-tree copy|
 |`sol/`|generated trajectories, one per configuration stem (ignored)|
 |`cloud/`|generated LiDAR maps (ignored)|
@@ -116,23 +117,26 @@ are generated and ignored; the Windows x64 `bin/` bundle is shipped separately.
 
 The project targets **Windows x64 + C++14** and builds with two toolchains: **MSVC** (Visual Studio
 2022 / MSVC 14.44, the shipped `bin/` bundle) and **MinGW-w64 GCC** (GCC 13.2.0, `x86\_64-posix-seh`,
-tested with Ninja).  See `BUILD.md` for both toolchain configurations, dependency roots and commands.
-The code is not tied to Windows in principle, but the build scripts and compatibility layer are
-currently written for Windows.
+tested with Ninja).  See `BUILD.md` for both toolchain configurations and commands.  Only the compiler,
+CMake and Ninja are needed: OpenCV, Eigen, GLFW and Boost-compatible headers are bundled under
+`thirdparty/`, and CMake selects their paths relative to the repository root.  The code is not tied to
+Windows in principle, but the build scripts and compatibility layer are currently written for Windows.
 
 |Dependency|Version used here|License|Notes|
 |-|-|-|-|
 |CMake|3.20 or newer|BSD-3-Clause|generator: Ninja or Visual Studio|
 |MSVC|Visual Studio 2022 / MSVC 14.44|Microsoft|C++14; Windows SDK required|
 |MinGW-w64 GCC|13.2.0 (`x86\_64-posix-seh`)|GPL with runtime exception|-fexceptions, big objects, libgomp|
-|OpenCV|4.6.0|Apache-2.0|MSVC import libs or MinGW-built DLL/import libs, headers and DLLs|
-|Eigen|3.3.5|MPL-2.0|headers|
-|Boost|1.86.0|BSL-1.0|headers only|
-|GLFW|3.2.1 (MSVC) / 3.3.9 (MinGW)|zlib/libpng|only for `gio\_ui`; set `-DGIO\_BUILD\_UI=OFF` to skip|
+|OpenCV|4.6.0|Apache-2.0|bundled for MSVC and MinGW (`thirdparty/opencv/`)|
+|Eigen|3.3.5|MPL-2.0|bundled headers (`thirdparty/eigen/`)|
+|Boost|compatibility headers|BSL-1.0|bundled subset (`thirdparty/boost/`)|
+|GLFW|3.2.1 (MSVC) / 3.3.9 (MinGW)|zlib/libpng|bundled (`thirdparty/glfw/`); only for `gio\_ui`, set `-DGIO\_BUILD\_UI=OFF` to skip|
 |OpenMP|MSVC `/openmp:llvm` or MinGW `-fopenmp` (libgomp)|compiler/runtime|used by the SOFT2 matcher|
 
-ORB-SLAM3, DBoW2, g2o and Sophus are vendored under `thirdparty/orbslam3/`.  ORB-SLAM3 is GPLv3; see the
-license section below.  DBoW2, g2o and Sophus keep their own notices.
+OpenCV, Eigen, GLFW and the Boost-compatible headers are vendored under `thirdparty/`; OpenCV and GLFW
+have separate trees for MSVC and MinGW.  ORB-SLAM3, DBoW2, g2o and Sophus are vendored under
+`thirdparty/orbslam3/`.  ORB-SLAM3 is GPLv3; see the license section below.  DBoW2, g2o and Sophus keep
+their own notices.
 
 No ROS, Pangolin, OpenSSL or Ceres runtime is required.
 
