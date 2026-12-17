@@ -272,6 +272,17 @@ and the BSD-2-Clause license text.
   booktitle = {German Conference on Pattern Recognition (GCPR)},
   year      = {2020}
 }
+
+@article{li2026great,
+  author  = {Li, Xingxing and Chen, Siqi and Xia, Chunxi and Wang, Xuanbin and
+             Zhou, Yuxuan and Li, Shengyu},
+  title   = {GREAT Dataset: A Multi-Sensor Raw Observation Dataset for High-Precision Urban Navigation},
+  journal = {IEEE Transactions on Automation Science and Engineering},
+  volume  = {23},
+  pages   = {13330--13342},
+  year    = {2026},
+  doi     = {10.1109/TASE.2026.3715325}
+}
 ```
 
 The epipolar point-to-epipolar-line visual front end follows the method of Cvisic et al.,
@@ -280,5 +291,5 @@ see `src/epipolar/epipolar\_vo.h` for the attribution note.
 
 For Sophus, cite or acknowledge the Sophus library by Hauke Strasdat and Steven Lovegrove
 ([https://github.com/strasdat/Sophus](https://github.com/strasdat/Sophus)).  For the GREAT sequences,
-cite the paper and terms supplied by the dataset providers.
+cite Li et al. (2026) and follow the terms supplied by the dataset providers.
 
