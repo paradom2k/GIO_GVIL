@@ -8,6 +8,53 @@ each run, and has a small GLFW window (`gio\_ui`) for selecting a configuration 
 
 The project was developed on the **4Seasons** driving sequences and the **GREAT** campus sequences.
 
+## Quick start
+
+Three demo videos are provided:
+
+- [Quick start](https://github.com/paradom2k/GIO_GVIL/releases/download/v1.0.0/quick%20start.mp4):
+  running the GREAT dataset with the prebuilt executables.
+- [Build with MSVC](https://github.com/paradom2k/GIO_GVIL/releases/download/v1.0.0/build%20with%20MSVC.mp4):
+  building from scratch on a Windows 11 virtual machine with MSVC.
+- [Build with MinGW-w64](https://github.com/paradom2k/GIO_GVIL/releases/download/v1.0.0/build%20with%20mingw64.mp4):
+  building from scratch on a Windows 11 virtual machine with MinGW-w64.
+
+### Download
+
+Baidu Pan mirrors (extraction code `QGIO`):
+
+|File|Link|
+|-|-|
+|`quick start.mp4`|[https://pan.baidu.com/s/1xnUWzrNJNGe1EkhPPKtYdg?pwd=QGIO](https://pan.baidu.com/s/1xnUWzrNJNGe1EkhPPKtYdg?pwd=QGIO) (code: `QGIO`)|
+|`build with MSVC.mp4`|[https://pan.baidu.com/s/1Z3dTXeVWNKD6_nhV6rrM9w?pwd=QGIO](https://pan.baidu.com/s/1Z3dTXeVWNKD6_nhV6rrM9w?pwd=QGIO) (code: `QGIO`)|
+|`build with mingw64.mp4`|[https://pan.baidu.com/s/1BMt8shlhbwp1ixbrh1J6vQ?pwd=QGIO](https://pan.baidu.com/s/1BMt8shlhbwp1ixbrh1J6vQ?pwd=QGIO) (code: `QGIO`)|
+
+The same versions of CMake and the compilers used in the videos:
+
+- CMake 3.31.2: [cmake-3.31.2-windows-x86_64.msi](https://cmake.org/files/v3.31/cmake-3.31.2-windows-x86_64.msi)
+- MSVC Build Tools 2022: [vs_BuildTools.exe](https://aka.ms/vs/17/release/vs_BuildTools.exe)
+- MinGW-w64 GCC 13.2.0 (x86_64-posix-seh-ucrt):
+  [x86_64-13.2.0-release-posix-seh-ucrt-rt_v11-rev1.7z](https://github.com/niXman/mingw-builds-binaries/releases/download/13.2.0-rt_v11-rev1/x86_64-13.2.0-release-posix-seh-ucrt-rt_v11-rev1.7z)
+
+### GREAT dataset used in the videos
+
+The GREAT datasets used in the demos are packaged on Baidu Pan and match the data used in the videos:
+
+|File|Link|
+|-|-|
+|`great01.zip`|[https://pan.baidu.com/s/1kTRC4vuhyD2WphGCNekuyA?pwd=QGIO](https://pan.baidu.com/s/1kTRC4vuhyD2WphGCNekuyA?pwd=QGIO) (code: `QGIO`)|
+|`great02.zip`|[https://pan.baidu.com/s/1nTViFD3-wPCR99mJwFCZWg?pwd=QGIO](https://pan.baidu.com/s/1nTViFD3-wPCR99mJwFCZWg?pwd=QGIO) (code: `QGIO`)|
+|`great03.zip`|[https://pan.baidu.com/s/1CIZuyCdAAqwBVSvY4DjX3g?pwd=QGIO](https://pan.baidu.com/s/1CIZuyCdAAqwBVSvY4DjX3g?pwd=QGIO) (code: `QGIO`)|
+|`great04.zip`|[https://pan.baidu.com/s/1s74ylxge0v4zGSa42-SBGw?pwd=QGIO](https://pan.baidu.com/s/1s74ylxge0v4zGSa42-SBGw?pwd=QGIO) (code: `QGIO`)|
+
+They include the GNSS base-station, ephemeris, camera, IMU and LiDAR data obtained from the original
+GREAT dataset repository: [https://github.com/GREAT-WHU/GREAT-Dataset/tree/master](https://github.com/GREAT-WHU/GREAT-Dataset/tree/master).
+The original dataset does not provide base-station observations.  Our base-station data were obtained
+from the following research: "High-rate GNSS observations of the reference station WUH2 (WUH200CHN;
+IGS/MGEX station at Wuhan University, Wuhan, China) were obtained from the GNSS data archive of the GFZ
+Helmholtz Centre for Geosciences (GFZ Data Services; Ramatschi et al., 2019;
+https://doi.org/10.5880/GFZ.1.1.2020.001)."  See the Ramatschi et al. (2019) entry in Citation.
+
 ## What runs
 
 |Family|`mode` values|Measurements|Delivered config examples|
@@ -287,6 +334,17 @@ and the BSD-2-Clause license text.
   pages   = {13330--13342},
   year    = {2026},
   doi     = {10.1109/TASE.2026.3715325}
+}
+
+@misc{Ramatschi2019GFZ,
+  author    = {Ramatschi, Markus and Bradke, Markus and Nischan, Thomas and M{\"a}nnel, Benjamin},
+  title     = {GNSS data of the global GFZ tracking network},
+  year      = {2019},
+  version   = {1},
+  publisher = {GFZ Data Services},
+  doi       = {10.5880/GFZ.1.1.2020.001},
+  url       = {https://doi.org/10.5880/GFZ.1.1.2020.001},
+  note      = {Data set, CC BY 4.0}
 }
 ```
 

@@ -21,6 +21,7 @@ cmake_install.cmake
 *.map
 
 # Generated trajectories and run logs
+video/
 sol/
 cloud/
 reports/*.log

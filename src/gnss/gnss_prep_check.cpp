@@ -8,13 +8,13 @@
 int main(int argc, char** argv) {
   gio::GnssPrepOptions options;
   options.rover_obs = argc > 1 ? argv[1]
-                               : "E:/jo_gvil/great_Dataset/campus01/GNSS/rover/campus-day.20O";
+                               : "D:/great/great01/GNSS/rover/campus-day.20O";
   options.base_obs = argc > 2
                          ? argv[2]
-                         : "E:/jo_gvil/great_Dataset/campus01/GNSS/base/WUH200CHN_R_20203010000_01D_30S_MO.rnx";
+                         : "D:/great/great01/GNSS/base/WUH200CHN_1Hz_campus01.rnx";
   options.nav = argc > 3
                     ? argv[3]
-                    : "E:/jo_gvil/great_Dataset/campus01/GNSS/eph/BRDM00DLR_S_20203010000_01D_MN.rnx";
+                    : "D:/great/great01/GNSS/eph/BRDM00DLR_S_20203010000_01D_MN.rnx";
   options.start = argc > 4 ? std::stod(argv[4]) : 180589.0;
   options.end = argc > 5 ? std::stod(argv[5]) : 180649.9;
   options.base_ecef = Eigen::Vector3d(-2267750.1464, 5009154.5069, 3221294.3799);

@@ -39,7 +39,16 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 file(REMOVE_RECURSE "${GIO_ORB}")
 file(COPY "${GIO_ORB_SOURCE}/" DESTINATION "${GIO_ORB}")
 if(EXISTS "${GIO_ORB_OVERLAY}")
+  # Remove overlay targets first: file(COPY) skips files whose timestamps already match.
+  file(GLOB_RECURSE _GIO_ORB_OVERLAY_FILES RELATIVE "${GIO_ORB_OVERLAY}" "${GIO_ORB_OVERLAY}/*")
+  foreach(_gio_rel IN LISTS _GIO_ORB_OVERLAY_FILES)
+    if(NOT IS_DIRECTORY "${GIO_ORB_OVERLAY}/${_gio_rel}")
+      file(REMOVE "${GIO_ORB}/${_gio_rel}")
+    endif()
+  endforeach()
   file(COPY "${GIO_ORB_OVERLAY}/" DESTINATION "${GIO_ORB}")
+  unset(_GIO_ORB_OVERLAY_FILES)
+  unset(_gio_rel)
 endif()
 
 
