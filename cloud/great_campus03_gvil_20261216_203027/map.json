@@ -1,0 +1,12 @@
+{
+  "format": "PCD binary, fields x y z intensity rgb (rgb is PCL float-packed)",
+  "frame": "ENU",
+  "origin_ecef": [-2267190.920423, 5008973.445629, 3221935.791270],
+  "config": "E:\jo_gvil\recover_jo\GIO_GVIL_1.0/conf/great_campus03_gvil.conf",
+  "mode": "gnss-inertial-lidar-epipolar-4s",
+  "points": 1256483,
+  "intensity_min": 0.000000,
+  "intensity_max": 255.000000,
+  "cell_size": 1.0,
+  "created": "20261216_203029"
+}
