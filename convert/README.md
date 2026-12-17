@@ -1,0 +1,132 @@
+# Offline data converters for GIO_GVIL
+
+The runtime stays native and ROS-free.  These tools convert external datasets
+into the formats already read by `gio_run`:
+
+```
+<out>/
+  lidar/timestamps.txt          <stamp>,<file>
+  lidar/data/000000.bin         22 bytes per point
+  images/cam0_manifest.txt      <stamp> <absolute image path>
+  images/cam1_manifest.txt
+  imu/imu.txt                   <stamp> gx gy gz ax ay az
+  gio_lidar_inertial.conf       generated lidar-inertial config
+```
+
+22-byte LiDAR record: `x y z intensity float32`, `ring uint16`,
+`rel_time float32` (little endian).  This is the existing GREAT format; no
+runtime change is needed.
+
+## Dependencies
+
+```bat
+pip install -r convert/requirements.txt
+```
+
+`rosbags` is the only non-ROS bag reader.  No ROS installation is required.
+
+## Commands
+
+Run from the repository root with `PYTHONPATH=convert`.  `<dataset-root>`,
+`<great-root>` and `<output-root>` below are paths chosen by the reader; no
+machine-specific path is required.
+
+```bat
+set PYTHONPATH=convert
+
+:: NTU VIRAL / any ROS1/ROS2/MCAP bag
+python -m gio_convert.bag2gio ^
+  --bag <dataset-root>/eee_03/eee_03.bag ^
+  --out <output-root>/ntu_eee_03 ^
+  --lidar-topic /os1_cloud_node1/points ^
+  --left-topic /left/image_raw ^
+  --right-topic /right/image_raw ^
+  --imu-topic /imu/imu ^
+  --imu-frequency 400 --duration 20
+
+:: KITTI raw drive
+python -m gio_convert.kitti2gio ^
+  --drive <dataset-root>/2011_09_26/2011_09_26_drive_0001_sync ^
+  --out <output-root>/kitti_0001 --mode lidar
+
+:: per-frame PCD/PLY directory
+python -m gio_convert.cloud2gio --dir <frame-root> --out <output-root>/pcd ^
+  --format pcd --timestamps <frame-root>/timestamps.txt
+
+:: calibration sidecar
+python -m gio_convert.calib2gio ^
+  --input <dataset-root>/eee_03/camera_left.yaml <dataset-root>/eee_03/lidar_horz.yaml ^
+  --out <output-root>/ntu_calib.json
+
+:: RINEX 3 normalization (raw receiver logs can be delegated to RTKLIB convbin)
+python -m gio_convert.gnss2rnx ^
+  --rover <great-root>/campus01/GNSS/rover/campus-day.20O ^
+  --base <great-root>/campus01/GNSS/base/WUH200CHN_1Hz_campus01.rnx ^
+  --nav <great-root>/campus01/GNSS/eph/BRDM00DLR_S_20203010000_01D_MN.rnx ^
+  --out <output-root>/campus01_gnss
+
+:: validate a converted directory
+python -m gio_convert.validate --root <output-root>/kitti_0001 ^
+  --expect-scans 108 --expect-images 108 --expect-imu 108
+
+:: run GIO on the generated config
+bin\gio_run.exe --config <output-root>/kitti_0001/gio_lidar_inertial.conf --check-only
+```
+
+## Converter matrix
+
+| Tool | Input | Output |
+| --- | --- | --- |
+| `bag2gio` | ROS1/ROS2/MCAP bag, `PointCloud2`, `Image/CompressedImage`, `Imu` | native LiDAR/images/IMU + config |
+| `kitti2gio` | KITTI raw/odometry `.bin`, image, oxts, times | native LiDAR/images/IMU + config |
+| `cloud2gio --format pcd` | per-frame PCD (ascii/binary) | native LiDAR |
+| `cloud2gio --format ply` | per-frame PLY (ascii/binary little endian) | native LiDAR |
+| `calib2gio` | NTU/OpenVINS YAML, KITTI calib | JSON calibration sidecar |
+| `gnss2rnx` | RINEX 3, or raw logs via RTKLIB `convbin` | RINEX 3 rover/base/nav |
+| `validate` | native directory | JSON pass/fail report |
+
+## Validation performed
+
+Validation used these two public short sequences.  Unzip each archive under a
+reader-chosen `<dataset-root>`; the commands above use the names inside the
+archives:
+
+- **NTU VIRAL `eee_03`** (ROS1 bag):
+  [download link](https://huggingface.co/datasets/Yuan-Shenghai/NTU-VIRAL-DATASET/resolve/main/sequences/eee_03.zip?download=true)
+  — 4.26 GB, 1813 LiDAR frames, 1813 left/right images and 70475 IMU
+  messages.  Full conversion produced 1814 scans, 1813+1813 images and 70475
+  IMU samples in 47.8 s; validator passed.  The `--duration 20` variant of the
+  command above produced 200 scans, 200+200 images and 7702 IMU samples for
+  quick reruns.  Full native GIO run consumed 1814 scans, produced 134 poses
+  in 71 s.
+- **KITTI raw drive `2011_09_26_drive_0001_sync`**:
+  [download link](https://s3.eu-central-1.amazonaws.com/avg-kitti/raw_data/2011_09_26_drive_0001/2011_09_26_drive_0001_sync.zip)
+  — 108 LiDAR frames, 108 images per camera and 108 oxts records.  Full
+  conversion produced 108 scans, 108+108 images and 108 IMU samples; validator
+  passed.
+- PCD and PLY round-trip: one KITTI frame (121015 points) converted to
+  PCD/PLY and back; x/y/z and intensity matched exactly; validator passed.
+- Converted images were checked with OpenCV: NTU 752x480 mono, KITTI
+  1242x375 mono; counts match the source.
+- `gio_run --check-only` passes on the KITTI, NTU and normalized-RINEX configs.
+  Full KITTI native run: 108 scans consumed, 11 poses, no failure.  NTU 20 s
+  native run: 200 scans consumed, 8 poses, no failure.
+
+The generated configs use `lidar-inertial` for the bag (Ouster + IMU) and
+`lidar` for KITTI (the synced oxts is only 10 Hz, so it is not used as an
+inertial validation route).  The visual/LVI config needs the camera calibration
+sidecar and is not generated by `kitti2gio` or `bag2gio` automatically.
+
+## Limits
+
+- `bag2gio` currently handles `sensor_msgs/PointCloud2`, `Image`,
+  `CompressedImage` and `Imu`.  Livox `CustomMsg`, TF and GNSS-from-bag are not
+  yet decoded.
+- `cloud2gio` requires a timestamp manifest (or `--rate`); it does not invent
+  per-point time for formats that do not carry it.
+- `kitti2gio` converts the data and a LiDAR config.  KITTI camera calibration
+  files are not part of the downloaded drive; pass them to `calib2gio` if a
+  visual/LVI route is needed.
+- `gnss2rnx` is a thin RTKLIB wrapper.  RTKLIB 2.5.1 handles RINEX 2/3 and
+  raw receiver formats, but not RINEX 4.
+- The output directories are generated and ignored; do not commit them.

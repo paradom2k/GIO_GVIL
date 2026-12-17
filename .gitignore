@@ -1,0 +1,59 @@
+# Build products and staged binaries
+build/
+build_dev/
+build_mingw/
+build_exp/
+build_li/
+build_asan/
+build_verify/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+*.lib
+*.obj
+*.exe
+*.dll
+*.pdb
+*.ilk
+*.map
+
+# Generated trajectories and run logs
+sol/
+cloud/
+reports/*.log
+reports/*.tum
+reports/*.ppm
+reports/*.txt
+reports/*.csv
+snapshot.ppm
+
+# Dataset-derived inputs and sidecars
+*.bag
+*.idx
+gnss_window/
+soft2_first_pair.csv
+
+# Editor / Python / patch leftovers
+.vs/
+.vscode/
+__pycache__/
+*.pyc
+*.bak
+*.bak_*
+*.bak-*
+*.orig
+*.rej
+*.tmp
+*.log
+
+# Archives and data downloads
+*.zip
+*.7z
+*.tar
+*.tar.gz
+*.rar
+
+# Prebuilt Windows x64 release bundle
+!bin/
+!bin/*.exe
+!bin/*.dll

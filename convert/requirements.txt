@@ -1,0 +1,4 @@
+numpy>=1.24
+opencv-python>=4.6
+rosbags>=0.10
+PyYAML>=6.0
