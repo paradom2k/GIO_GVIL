@@ -106,19 +106,39 @@ std::uint32_t packedRgb(float intensity) {
 }  // namespace
 
 void CloudAccumulator::add(const Eigen::Vector3d& p, float intensity) {
-  if (!p.allFinite() || points_.size() >= max_points_) {
+  if (!p.allFinite()) {
     return;
   }
-  const long long ix = static_cast<long long>(std::floor(p.x() / voxel_));
-  const long long iy = static_cast<long long>(std::floor(p.y() / voxel_));
-  const long long iz = static_cast<long long>(std::floor(p.z() / voxel_));
-  const std::uint64_t key =
-      static_cast<std::uint64_t>(ix * 73856093LL) ^
-      static_cast<std::uint64_t>(iy * 19349663LL) ^
-      static_cast<std::uint64_t>(iz * 83492791LL);
+  const Eigen::Vector3d coord = p;
+  const auto voxelKey = [this](const Eigen::Vector3d& q) {
+    const long long ix = static_cast<long long>(std::floor(q.x() / voxel_));
+    const long long iy = static_cast<long long>(std::floor(q.y() / voxel_));
+    const long long iz = static_cast<long long>(std::floor(q.z() / voxel_));
+    return static_cast<std::uint64_t>(ix * 73856093LL) ^
+           static_cast<std::uint64_t>(iy * 19349663LL) ^
+           static_cast<std::uint64_t>(iz * 83492791LL);
+  };
+  for (int attempt = 0; attempt < 4 && points_.size() >= max_points_; ++attempt) {
+    voxel_ *= 2.0;
+    keys_.clear();
+    std::vector<CloudPoint> merged;
+    merged.reserve(points_.size() / 2 + 1);
+    keys_.reserve(points_.size() / 2 + 1);
+    for (const CloudPoint& old_point : points_) {
+      const std::uint64_t key = voxelKey(old_point.p.cast<double>());
+      if (keys_.emplace(key, merged.size()).second) {
+        merged.push_back(old_point);
+      }
+    }
+    points_.swap(merged);
+  }
+  if (points_.size() >= max_points_) {
+    return;
+  }
+  const std::uint64_t key = voxelKey(coord);
   if (keys_.emplace(key, points_.size()).second) {
     CloudPoint point;
-    point.p = p.cast<float>();
+    point.p = coord.cast<float>();
     point.intensity = intensity;
     points_.push_back(point);
   }
@@ -237,7 +257,7 @@ bool writeCloudMap(const std::string& directory, const CloudAccumulator& cloud,
        << "  \"points\": " << n << ",\n"
        << "  \"intensity_min\": " << min_intensity << ",\n"
        << "  \"intensity_max\": " << max_intensity << ",\n"
-       << "  \"cell_size\": 1.0,\n"
+       << "  \"cell_size\": " << cloud.voxel() << ",\n"
        << "  \"created\": \"" << timestamp() << "\"\n"
        << "}\n";
   json.close();

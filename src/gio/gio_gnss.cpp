@@ -120,6 +120,22 @@ bool selectEpochs(const Conf& conf, const std::vector<GnssDdEpoch>& all,
   return true;
 }
 
+/// True when the platform is already moving in the first two seconds.
+bool startsMoving(const std::vector<double>& stamps, const std::vector<Eigen::Vector3d>& positions) {
+  if (stamps.size() < 2 || stamps.size() != positions.size()) {
+    return false;
+  }
+  std::size_t k = 0;
+  while (k + 1 < stamps.size() && stamps[k + 1] - stamps.front() < 2.0) {
+    ++k;
+  }
+  const double dt = stamps[k] - stamps.front();
+  if (dt < 0.5) {
+    return false;
+  }
+  return (positions[k] - positions.front()).norm() / dt > 0.5;
+}
+
 /// Estimate initial body-to-ENU attitude from IMU gravity and a stable GNSS course.
 /// Returns false if no usable moving segment is found.
 bool estimateInitialAttitude(const std::vector<ImuSample>& imu,
@@ -203,7 +219,7 @@ bool estimateInitialAttitude(const std::vector<ImuSample>& imu,
     ++gyro_count;
   }
   Eigen::Vector3d bias = Eigen::Vector3d::Zero();
-  if (gyro_count > 0) {
+  if (gyro_count > 0 && !startsMoving(stamps, enu)) {
     bias = gyro_sum / static_cast<double>(gyro_count);
   }
 
@@ -543,15 +559,15 @@ std::size_t appendPlanePoints(const LidarPoseFrame& frame, const Eigen::Matrix4d
                               std::vector<VioLidarPlanePoint>* out) {
   out->clear();
   out->reserve(frame.planes.size());
-  // T_bl is body <- LiDAR; its inverse maps points and normals to the body frame.
-  const Eigen::Matrix3d R_lb = T_bl.block<3, 3>(0, 0).transpose();
-  const Eigen::Vector3d t_lb = -R_lb * T_bl.block<3, 1>(0, 3);
+  // T_bl is body <- LiDAR and maps points and normals into the body frame.
+  const Eigen::Matrix3d R_bl = T_bl.block<3, 3>(0, 0);
+  const Eigen::Vector3d t_bl = T_bl.block<3, 1>(0, 3);
   for (const LidarPlanePoint& p : frame.planes) {
     const Eigen::Vector3d source_lidar = p.point.cast<double>();
     const Eigen::Vector3d normal_lidar = p.normal.cast<double>();
     VioLidarPlanePoint row;
-    row.point = R_lb * source_lidar + t_lb;
-    row.normal = R_lb * normal_lidar;
+    row.point = R_bl * source_lidar + t_bl;
+    row.normal = R_bl * normal_lidar;
     row.target = T_G_lidar.block<3, 3>(0, 0) * p.target.cast<double>() +
                  T_G_lidar.block<3, 1>(0, 3);
     out->push_back(row);
@@ -631,7 +647,7 @@ class OnlineDisplayMapper {
     for (std::size_t k = 0; k < world.size(); ++k) {
       cloud_.add(world[k], k < intensity.size() ? intensity[k] : 0.0f);
     }
-    const Eigen::Matrix4d T_wb = pose.matrix().cast<double>() * T_bl_;
+    const Eigen::Matrix4d T_wb = pose.matrix().cast<double>() * T_bl_.inverse();
     pairs_.emplace_back(T_wb.block<3, 1>(0, 3), reference_ecef);
     // Fit the display map once after enough motion and keep that fixed transform.
     // The saved PCD uses the same transform.
@@ -771,19 +787,15 @@ bool buildLidarPoses(const Conf& conf, std::vector<LidarPoseFrame>* out, std::st
   options.huber = conf.lidar_huber;
   options.max_window_points = std::max(0, conf.lidar_window_points);
   LidarMapper mapper(options);
-  Eigen::Matrix3d R_lb = Eigen::Matrix3d::Identity();
-  Eigen::Vector3d t_lb = Eigen::Vector3d::Zero();
+  Eigen::Matrix3d R_bl = Eigen::Matrix3d::Identity();
+  Eigen::Vector3d t_bl = Eigen::Vector3d::Zero();
   {
-    Eigen::Matrix3d R_bl = Eigen::Matrix3d::Identity();
-    Eigen::Vector3d t_bl = Eigen::Vector3d::Zero();
     for (int r = 0; r < 3; ++r) {
       for (int c = 0; c < 3; ++c) {
         R_bl(r, c) = conf.r_bl[r * 3 + c];
       }
       t_bl(r) = conf.t_bl[r];
     }
-    R_lb = R_bl.transpose();
-    t_lb = -R_lb * t_bl;
   }
   Sophus::SE3f last;
   Sophus::SE3f previous;
@@ -820,7 +832,7 @@ bool buildLidarPoses(const Conf& conf, std::vector<LidarPoseFrame>* out, std::st
     for (std::size_t k = 0; k < scan.points.size() && frame.points_body.size() < max_points;
          k += stride) {
       const Eigen::Vector3d p(scan.points[k].p.x(), scan.points[k].p.y(), scan.points[k].p.z());
-      frame.points_body.push_back(R_lb * p + t_lb);
+      frame.points_body.push_back(R_bl * p + t_bl);
       frame.intensity.push_back(scan.points[k].intensity);
     }
     const auto& world_points = mapper.lastWorldPoints();
@@ -1201,12 +1213,13 @@ bool interpolateLidarBodyPose(const std::vector<LidarPoseFrame>& scans, double s
                              [](const LidarPoseFrame& scan, double value) {
                                return scan.stamp < value;
                              });
+  const Eigen::Matrix4d T_bl_inv = T_bl.inverse();
   if (it == scans.begin()) {
-    *out = scans.front().pose * T_bl;
+    *out = scans.front().pose * T_bl_inv;
     return out->allFinite();
   }
   if (it == scans.end()) {
-    *out = scans.back().pose * T_bl;
+    *out = scans.back().pose * T_bl_inv;
     return out->allFinite();
   }
   const LidarPoseFrame& after = *it;
@@ -1214,8 +1227,8 @@ bool interpolateLidarBodyPose(const std::vector<LidarPoseFrame>& scans, double s
   const double span = after.stamp - before.stamp;
   const double alpha =
       span > 1e-9 ? std::max(0.0, std::min(1.0, (stamp - before.stamp) / span)) : 0.0;
-  const Eigen::Matrix4d T_before = before.pose * T_bl;
-  const Eigen::Matrix4d T_after = after.pose * T_bl;
+  const Eigen::Matrix4d T_before = before.pose * T_bl_inv;
+  const Eigen::Matrix4d T_after = after.pose * T_bl_inv;
   const Eigen::Quaterniond q_before(T_before.block<3, 3>(0, 0));
   const Eigen::Quaterniond q_after(T_after.block<3, 3>(0, 0));
   const Eigen::Quaterniond q = q_before.slerp(alpha, q_after);
@@ -1371,10 +1384,11 @@ bool runLocalLidarBa(const Conf& conf, const std::vector<LidarPoseFrame>& scans,
     return false;
   }
 
-  // Mapper body poses: T_bl is body <- LiDAR, so T_wb = T_wl * T_bl.
+  // Mapper body poses: T_bl is body <- LiDAR, so T_wb = T_wl * T_bl^-1.
+  const Eigen::Matrix4d T_bl_inv = T_bl.inverse();
   std::vector<Eigen::Matrix4d> T_wb(scan_indices.size());
   for (std::size_t k = 0; k < scan_indices.size(); ++k) {
-    T_wb[k] = scans[scan_indices[k]].pose * T_bl;
+    T_wb[k] = scans[scan_indices[k]].pose * T_bl_inv;
   }
   Eigen::Matrix4d T_wb_anchor_epoch = T_wb.front();
   const bool have_anchor_pose =
@@ -2042,16 +2056,16 @@ RunResult runGnssInertialEpipolarConf(const Conf& conf, const std::string& repo_
   }
   std::vector<std::pair<double, std::string>> scan_files;
   Eigen::Matrix4d T_bl = Eigen::Matrix4d::Identity();
-  Eigen::Matrix3d R_lb = Eigen::Matrix3d::Identity();
-  Eigen::Vector3d t_lb = Eigen::Vector3d::Zero();
+  Eigen::Matrix3d R_bl = Eigen::Matrix3d::Identity();
+  Eigen::Vector3d t_bl = Eigen::Vector3d::Zero();
   for (int r = 0; r < 3; ++r) {
     for (int c = 0; c < 3; ++c) {
       T_bl(r, c) = conf.r_bl[r * 3 + c];
     }
     T_bl(r, 3) = conf.t_bl[r];
   }
-  R_lb = T_bl.block<3, 3>(0, 0).transpose();
-  t_lb = -R_lb * T_bl.block<3, 1>(0, 3);
+  R_bl = T_bl.block<3, 3>(0, 0);
+  t_bl = T_bl.block<3, 1>(0, 3);
   if (use_lidar) {
     if (!listLidarScans(conf.lidar_dir, &scan_files, &error) || scan_files.empty()) {
       result.error = "gnss-ile LiDAR: " + (error.empty() ? std::string("no scans") : error);
@@ -2187,7 +2201,10 @@ RunResult runGnssInertialEpipolarConf(const Conf& conf, const std::string& repo_
     if (high_rate4s) {
       vio_options.lidar = true;
       vio_options.joint_lidar_map = false;
-      vio_options.joint_lidar_persistent = !conf.gnss_lidar_4s_mapper_points;
+      vio_options.joint_lidar_persistent =
+          !conf.gnss_lidar_4s_mapper_points && !conf.gnss_lidar_4s_rebuild_map;
+      vio_options.joint_lidar_rebuild =
+          !conf.gnss_lidar_4s_mapper_points && conf.gnss_lidar_4s_rebuild_map;
       vio_options.lidar_point_sigma = 0.10;
       vio_options.lidar_point_huber_delta = 3.0;
       vio_options.joint_lidar_map_cap = 800000;
@@ -2242,8 +2259,18 @@ RunResult runGnssInertialEpipolarConf(const Conf& conf, const std::string& repo_
     }
     static_gyro *= conf.imu_gyro_scale;
     static_accel *= conf.imu_accel_scale;
-    vio_options.initial_bg = static_gyro;
-    vio_options.initial_ba = static_accel - Eigen::Vector3d(0.0, 0.0, conf.imu.gravity);
+    const Eigen::Vector3d gravity_body =
+        initial_R_G_body.transpose() * Eigen::Vector3d(0.0, 0.0, conf.imu.gravity);
+    std::vector<double> early_stamps(epochs.size());
+    for (std::size_t i = 0; i < epochs.size(); ++i) early_stamps[i] = epochs[i].stamp;
+    if (startsMoving(early_stamps, initial_positions)) {
+      vio_options.initial_bg = Eigen::Vector3d::Zero();
+      vio_options.initial_ba = Eigen::Vector3d::Zero();
+      jo::logInfoF("gnss-ie: moving start; using zero IMU bias");
+    } else {
+      vio_options.initial_bg = static_gyro;
+      vio_options.initial_ba = static_accel - gravity_body;
+    }
   }
 
   jo::logInfoF("gnss-ie: creating window, frames=%d", vio_options.window);
@@ -2421,7 +2448,7 @@ RunResult runGnssInertialEpipolarConf(const Conf& conf, const std::string& repo_
       map_pairs.reserve(display_poses.size());
       for (const LidarPoseFrame& frame : display_poses) {
         const Eigen::Vector3d body =
-            (frame.pose * T_bl).block<3, 1>(0, 3);
+            (frame.pose * T_bl.inverse()).block<3, 1>(0, 3);
         map_pairs.emplace_back(body, positionAt(frame.stamp));
       }
       have_map_fit = fitRigidMap(map_pairs, &T_ECEF_map);
@@ -2496,9 +2523,9 @@ RunResult runGnssInertialEpipolarConf(const Conf& conf, const std::string& repo_
       std::vector<float> intensity;
       std::vector<float> rel_time;
     };
-    std::unordered_map<double, DisplayScan> display_scans;
+    std::map<double, DisplayScan> display_scans;
     std::unique_ptr<OnlineDisplayMapper> display_mapper;
-    if (use_lidar) display_mapper.reset(new OnlineDisplayMapper(conf, T_bl));
+    if (use_lidar && !high_rate4s) display_mapper.reset(new OnlineDisplayMapper(conf, T_bl));
     const float kLidarViewRadius = 60.0f;
     const std::size_t kLidarViewMaxPoints = 40000;
     // Runtime breakdown: 20 Hz front end vs per-epoch solve.
@@ -2591,79 +2618,88 @@ RunResult runGnssInertialEpipolarConf(const Conf& conf, const std::string& repo_
       return true;
     };
 
+    std::map<double, Eigen::Matrix4d> display_latest_poses;
+    Eigen::Matrix4d display_previous_pose = Eigen::Matrix4d::Identity();
+    double display_previous_raw = 0.0;
+    bool display_have_previous = false;
+    const auto projectDisplayScans = [&](double before_raw, bool flush) {
+      auto scan_it = display_scans.begin();
+      while (scan_it != display_scans.end()) {
+        const double raw = scan_it->first;
+        if (!flush && raw >= before_raw - 1e-9) break;
+        auto pose_it = display_latest_poses.find(raw);
+        if (pose_it == display_latest_poses.end()) {
+          scan_it = display_scans.erase(scan_it);
+          continue;
+        }
+        const DisplayScan& scan = scan_it->second;
+        const Eigen::Matrix4d& T_wb = pose_it->second;
+        const double span = raw - display_previous_raw;
+        bool interpolate = display_have_previous && span > 1e-6 && span < 0.5;
+        const Eigen::Matrix3d R_current = T_wb.block<3, 3>(0, 0);
+        const Eigen::Vector3d t_current = T_wb.block<3, 1>(0, 3);
+        if (interpolate) {
+          const Eigen::Matrix3d R_prev = display_previous_pose.block<3, 3>(0, 0);
+          const Eigen::Vector3d t_prev = display_previous_pose.block<3, 1>(0, 3);
+          const Eigen::Vector3d delta = t_current - t_prev;
+          Eigen::Quaterniond q_rel(R_prev.transpose() * R_current);
+          q_rel.normalize();
+          const double angle = 2.0 * std::acos(std::min(1.0, std::fabs(q_rel.w())));
+          if (delta.norm() > 2.0 || angle > 0.35) interpolate = false;
+        }
+        constexpr int kDeskewBins = 32;
+        std::array<Eigen::Matrix3d, kDeskewBins> R_bins;
+        std::array<Eigen::Vector3d, kDeskewBins> t_bins;
+        if (interpolate) {
+          const Eigen::Matrix3d R_previous = display_previous_pose.block<3, 3>(0, 0);
+          const Eigen::Vector3d t_previous = display_previous_pose.block<3, 1>(0, 3);
+          Eigen::Quaterniond q_relative(R_previous.transpose() * R_current);
+          q_relative.normalize();
+          const Eigen::Vector3d delta_t = t_current - t_previous;
+          for (int b = 0; b < kDeskewBins; ++b) {
+            const double ratio = (b + 0.5) / kDeskewBins;
+            const Eigen::Quaterniond q_at =
+                Eigen::Quaterniond::Identity().slerp(ratio, q_relative);
+            R_bins[b] = R_previous * q_at.toRotationMatrix();
+            t_bins[b] = t_previous + ratio * delta_t;
+          }
+        }
+        for (std::size_t q = 0; q < scan.body.size(); ++q) {
+          Eigen::Matrix3d R_at = R_current;
+          Eigen::Vector3d t_at = t_current;
+          if (interpolate && q < scan.rel_time.size()) {
+            const double ratio = std::min(
+                1.0, std::max(0.0, (static_cast<double>(scan.rel_time[q]) + span) / span));
+            const int bin = std::min(
+                kDeskewBins - 1, std::max(0, static_cast<int>(ratio * kDeskewBins)));
+            R_at = R_bins[bin];
+            t_at = t_bins[bin];
+          }
+          Eigen::Vector3d world = R_at * scan.body[q] + t_at;
+          if (interpolate) {
+            const Eigen::Vector3d rigid = R_current * scan.body[q] + t_current;
+            if ((world - rigid).squaredNorm() > 16.0) world = rigid;
+          }
+          display_map.add(world, q < scan.intensity.size() ? scan.intensity[q] : 0.0f);
+        }
+        display_previous_pose = T_wb;
+        display_previous_raw = raw;
+        display_have_previous = true;
+        scan_it = display_scans.erase(scan_it);
+      }
+    };
+
     auto emitSolved = [&](const std::vector<double>& stamps,
                           const std::vector<VioState>& states,
                           const std::vector<std::pair<double, Eigen::Matrix4d>>& frame_poses) {
       // frame_poses lists the current window in time order; each result repeats the whole window.
-      // The deskew reference is the preceding entry in the same result.
-      Eigen::Matrix4d previous_pose = Eigen::Matrix4d::Identity();
-      double previous_stamp = 0.0;
-      bool have_previous_pose = false;
       for (const auto& entry : frame_poses) {
         const double raw = entry.first - shift;
         solved_scan_poses[raw] = T_ECEF_G * entry.second;
-        const Eigen::Matrix4d T_wb = entry.second;
-        auto scan_it = display_scans.find(raw);
-        if (scan_it != display_scans.end()) {
-          DisplayScan& scan = scan_it->second;
-          // A spinning LiDAR sweep spans about 0.1 s (rel_time is negative).
-          // Interpolate the body pose between previous and current solved scan states per return.
-          double span = entry.first - previous_stamp;
-          bool interpolate = have_previous_pose && span > 1e-6 && span < 0.5;
-          if (interpolate) {
-            // If a window update jumps more than the physical scan-to-scan motion,
-            // keep the rigid scan pose for that interval instead of deskewing.
-            const Eigen::Matrix3d R_prev = previous_pose.block<3, 3>(0, 0);
-            const Eigen::Vector3d t_prev = previous_pose.block<3, 1>(0, 3);
-            const Eigen::Vector3d delta = T_wb.block<3, 1>(0, 3) - t_prev;
-            Eigen::Quaterniond q_rel(R_prev.transpose() * T_wb.block<3, 3>(0, 0));
-            q_rel.normalize();
-            const double angle = 2.0 * std::acos(std::min(1.0, std::fabs(q_rel.w())));
-            if (delta.norm() > 2.0 || angle > 0.35) interpolate = false;
-          }
-          // Deskew at 32 quantized times over the sweep to limit interpolation cost.
-          constexpr int kDeskewBins = 32;
-          std::array<Eigen::Matrix3d, kDeskewBins> R_bins;
-          std::array<Eigen::Vector3d, kDeskewBins> t_bins;
-          const Eigen::Matrix3d R_current = T_wb.block<3, 3>(0, 0);
-          const Eigen::Vector3d t_current = T_wb.block<3, 1>(0, 3);
-          if (interpolate) {
-            const Eigen::Matrix3d R_previous = previous_pose.block<3, 3>(0, 0);
-            const Eigen::Vector3d t_previous = previous_pose.block<3, 1>(0, 3);
-            Eigen::Quaterniond q_relative(R_previous.transpose() * R_current);
-            q_relative.normalize();
-            const Eigen::Vector3d delta_t = t_current - t_previous;
-            for (int b = 0; b < kDeskewBins; ++b) {
-              const double ratio = (b + 0.5) / kDeskewBins;
-              const Eigen::Quaterniond q_at =
-                  Eigen::Quaterniond::Identity().slerp(ratio, q_relative);
-              R_bins[b] = R_previous * q_at.toRotationMatrix();
-              t_bins[b] = t_previous + ratio * delta_t;
-            }
-          }
-          for (std::size_t q = 0; q < scan.body.size(); ++q) {
-            Eigen::Matrix3d R_at = R_current;
-            Eigen::Vector3d t_at = t_current;
-            if (interpolate && q < scan.rel_time.size()) {
-              const double ratio =
-                  std::min(1.0, std::max(0.0, (static_cast<double>(scan.rel_time[q]) + span) / span));
-              const int bin = std::min(kDeskewBins - 1,
-                                       std::max(0, static_cast<int>(ratio * kDeskewBins)));
-              R_at = R_bins[bin];
-              t_at = t_bins[bin];
-            }
-            Eigen::Vector3d world = R_at * scan.body[q] + t_at;
-            if (interpolate) {
-              const Eigen::Vector3d rigid = R_current * scan.body[q] + t_current;
-              if ((world - rigid).squaredNorm() > 16.0) world = rigid;
-            }
-            display_map.add(world, q < scan.intensity.size() ? scan.intensity[q] : 0.0f);
-          }
-          display_scans.erase(scan_it);
-        }
-        previous_pose = T_wb;
-        previous_stamp = entry.first;
-        have_previous_pose = true;
+        display_latest_poses[raw] = entry.second;
+      }
+      if (!frame_poses.empty()) {
+        projectDisplayScans(frame_poses.front().first - shift, false);
       }
       for (std::size_t k = 0; k < stamps.size(); ++k) {
         const double epoch_stamp = stamps[k];
@@ -2778,9 +2814,12 @@ RunResult runGnssInertialEpipolarConf(const Conf& conf, const std::string& repo_
             }
           }
         } else {
-          const bool refresh_cloud = (output_count == 1 || output_count % 10 == 0);
+          const bool refresh_cloud = true;
           if (refresh_cloud) {
-            const Eigen::Vector3d centre = T_report.block<3, 1>(0, 3);
+            // display_map is in the local ENU-aligned frame; match the fused pose in that frame.
+            const Eigen::Vector3d centre =
+                R_enu.transpose() *
+                (T_report.block<3, 1>(0, 3) - T_ECEF_G.block<3, 1>(0, 3));
             const std::vector<CloudPoint>& map_points = display_map.points();
             std::size_t inside = 0;
             for (const CloudPoint& cp : map_points) {
@@ -2826,9 +2865,9 @@ RunResult runGnssInertialEpipolarConf(const Conf& conf, const std::string& repo_
         if (conf.debug_every > 0 &&
             (output_count < 5 ||
              output_count % static_cast<std::size_t>(conf.debug_every) == 0)) {
-          jo::logInfoF("gnss-il4e: epoch %.1f window %d p (%.2f %.2f %.2f)", epoch_stamp,
-                       window.frames(), T_ECEF_body(0, 3), T_ECEF_body(1, 3),
-                       T_ECEF_body(2, 3));
+          jo::logInfoF("gnss-il4e: epoch %.1f window %d p (%.2f %.2f %.2f) lidar_map %d",
+                       epoch_stamp, window.frames(), T_ECEF_body(0, 3), T_ECEF_body(1, 3),
+                       T_ECEF_body(2, 3), state.lidar_map_edges);
         }
       }
     };
@@ -2864,18 +2903,20 @@ RunResult runGnssInertialEpipolarConf(const Conf& conf, const std::string& repo_
            k += stride) {
         const Eigen::Vector3d p(loaded_scan.points[k].p.x(), loaded_scan.points[k].p.y(),
                                 loaded_scan.points[k].p.z());
-        scan.points_body.push_back(R_lb * p + t_lb);
+        scan.points_body.push_back(R_bl * p + t_bl);
         scan.intensity.push_back(loaded_scan.points[k].intensity);
       }
       // Display cloud uses every raw scan point in the body frame, not the factor subsample.
-      if (!use_mapper_display && !use_cached_display && !display_mapper) {
+      if (!use_mapper_display && !use_cached_display && !display_mapper &&
+          scan_index % static_cast<std::size_t>(std::max(1, conf.gnss_lidar_4s_scan_keyframe)) == 0) {
         DisplayScan display_scan;
         display_scan.body.reserve(loaded_scan.points.size());
         display_scan.intensity.reserve(loaded_scan.points.size());
         display_scan.rel_time.reserve(loaded_scan.points.size());
         for (const auto& point : loaded_scan.points) {
           const Eigen::Vector3d p(point.p.x(), point.p.y(), point.p.z());
-          display_scan.body.push_back(R_lb * p + t_lb);
+          display_scan.body.push_back(
+              T_bl.block<3, 3>(0, 0) * p + T_bl.block<3, 1>(0, 3));
           display_scan.intensity.push_back(point.intensity);
           display_scan.rel_time.push_back(point.rel_time);
         }
@@ -3012,6 +3053,7 @@ RunResult runGnssInertialEpipolarConf(const Conf& conf, const std::string& repo_
       result.error = "gnss-il4e: no epoch produced a pose";
       return result;
     }
+    projectDisplayScans(0.0, true);
     bool display_written = false;
     if (display_mapper) {
       display_written = display_mapper->writeMap(conf, repo_root, T_ECEF_G,
@@ -3557,7 +3599,7 @@ RunResult runGnssInertialEpipolarConf(const Conf& conf, const std::string& repo_
         const LidarPoseFrame& lidar_frame = lidar_poses[static_cast<std::size_t>(lidar_index)];
         const Eigen::Matrix4d& T_wl = lidar_frame.pose;
         if (!have_T_G_lidar) {
-          T_G_lidar = T_Gb * (T_wl * T_bl).inverse();
+          T_G_lidar = T_Gb * T_bl * T_wl.inverse();
           have_T_G_lidar = true;
         }
         current_lidar_T_wl = T_wl;
@@ -3572,7 +3614,7 @@ RunResult runGnssInertialEpipolarConf(const Conf& conf, const std::string& repo_
         }
         if (!local_ba && have_previous_lidar && input_lidar_scan.empty()) {
           const Eigen::Matrix4d T_lprev_lcur = previous_lidar_pose.inverse() * T_wl;
-          input_lidar_relative = T_bl.inverse() * T_lprev_lcur * T_bl;
+          input_lidar_relative = T_bl * T_lprev_lcur * T_bl.inverse();
           have_input_lidar_relative = true;
         }
         previous_lidar_pose = T_wl;
@@ -4070,7 +4112,7 @@ RunResult runGnssInertialLidarConf(const Conf& conf, const std::string& repo_roo
       const LidarPoseFrame& lidar_frame = lidar_poses[static_cast<std::size_t>(lidar_index)];
       const Eigen::Matrix4d& T_wl = lidar_frame.pose;
       if (!have_T_G_lidar) {
-        T_G_lidar = T_Gb * (T_wl * T_bl).inverse();
+        T_G_lidar = T_Gb * T_bl * T_wl.inverse();
         have_T_G_lidar = true;
       }
       current_lidar_T_wl = T_wl;
@@ -4085,7 +4127,7 @@ RunResult runGnssInertialLidarConf(const Conf& conf, const std::string& repo_roo
       if (!local_ba && have_previous_lidar && input.lidar_scan_body.empty()) {
         const Eigen::Matrix4d T_lprev_lcur = previous_lidar_pose.inverse() * T_wl;
         input.has_lidar_relative = true;
-        input.lidar_relative = T_bl.inverse() * T_lprev_lcur * T_bl;
+        input.lidar_relative = T_bl * T_lprev_lcur * T_bl.inverse();
         input.lidar_relative_trans_sigma = conf.lidar_window_relative_trans;
         input.lidar_relative_rot_sigma =
             conf.lidar_window_relative_rot_deg * 3.14159265358979323846 / 180.0;
@@ -4367,8 +4409,12 @@ RunResult runGnssInertialLidar4sConf(const Conf& conf, const std::string& repo_r
     }
   }
 
-  std::unique_ptr<OnlineDisplayMapper> display_mapper(
-      new OnlineDisplayMapper(conf, T_bl));
+  struct DisplayScan {
+    std::vector<Eigen::Vector3d> body;
+    std::vector<float> intensity;
+    std::vector<double> rel_time;
+  };
+  std::map<double, DisplayScan> display_scans;
 
   if (conf.imu_probe) {
     // Compare raw 0.1 s IMU preintegration with the mapper's body relative motion.
@@ -4413,10 +4459,10 @@ RunResult runGnssInertialLidar4sConf(const Conf& conf, const std::string& repo_r
       result.error = "imu-probe: no scan after the first epoch";
       return result;
     }
-    const Eigen::Matrix4d T_wb_first = lidar_poses[first_scan].pose * T_bl;
+    const Eigen::Matrix4d T_wb_first = lidar_poses[first_scan].pose * T_bl.inverse();
     const Eigen::Matrix4d T_wb_first_inv = T_wb_first.inverse();
     auto bodyPose = [&](std::size_t k) {
-      return T_Gb_first * (T_wb_first_inv * (lidar_poses[k].pose * T_bl));
+      return T_Gb_first * (T_wb_first_inv * (lidar_poses[k].pose * T_bl.inverse()));
     };
     auto bodyVelocity = [&](std::size_t k) -> Eigen::Vector3d {
       const std::size_t i0 = k == 0 ? 0 : k - 1;
@@ -4549,9 +4595,11 @@ RunResult runGnssInertialLidar4sConf(const Conf& conf, const std::string& repo_r
   vio_options.bf = 1.0;
   vio_options.lidar = true;
   vio_options.joint_lidar_map = false;
-  // Direct path uses the mapper's scan-to-map correspondences (range-image normals);
-  // the persistent voxel map applies only in joint/persistent mode.
-  vio_options.joint_lidar_persistent = !conf.gnss_lidar_4s_mapper_points;
+  // Rebuild the local point-to-plane map from optimized window/keyframe poses each solve.
+  vio_options.joint_lidar_persistent =
+      !conf.gnss_lidar_4s_mapper_points && !conf.gnss_lidar_4s_rebuild_map;
+  vio_options.joint_lidar_rebuild =
+      !conf.gnss_lidar_4s_mapper_points && conf.gnss_lidar_4s_rebuild_map;
   vio_options.lidar_point_sigma = 0.10;
   vio_options.lidar_point_huber_delta = 3.0;
   vio_options.joint_lidar_map_cap = 800000;
@@ -4605,8 +4653,19 @@ RunResult runGnssInertialLidar4sConf(const Conf& conf, const std::string& repo_r
   }
   static_gyro *= conf.imu_gyro_scale;
   static_accel *= conf.imu_accel_scale;
-  const Eigen::Vector3d static_ba =
-      static_accel - Eigen::Vector3d(0.0, 0.0, conf.imu.gravity);
+  const Eigen::Vector3d gravity_body =
+      initial_R_G_body.transpose() * Eigen::Vector3d(0.0, 0.0, conf.imu.gravity);
+  std::vector<double> early_stamps(epochs.size());
+  for (std::size_t i = 0; i < epochs.size(); ++i) early_stamps[i] = epochs[i].stamp;
+  const bool moving_start = startsMoving(early_stamps, initial_positions);
+  Eigen::Vector3d static_ba = Eigen::Vector3d::Zero();
+  if (!moving_start) {
+    static_ba = static_accel - gravity_body;
+  }
+  if (moving_start) {
+    static_gyro = Eigen::Vector3d::Zero();
+    jo::logInfoF("gnss-il4: moving start; using zero IMU bias");
+  }
   // Noise sigmas for the local scan-chain factors.
   vio_options.imu_rotation_noise_scale = conf.gnss_4s_imu_rotation_scale;
   vio_options.imu_velocity_noise_scale = conf.gnss_4s_imu_velocity_scale;
@@ -4631,7 +4690,7 @@ RunResult runGnssInertialLidar4sConf(const Conf& conf, const std::string& repo_r
       ++first_scan;
     }
     if (first_scan < lidar_poses.size()) {
-      T_wb_mapper_first = lidar_poses[first_scan].pose * T_bl;
+      T_wb_mapper_first = lidar_poses[first_scan].pose * T_bl.inverse();
       T_Gb_mapper_first.block<3, 3>(0, 0) = initial_R_G_body;
       T_Gb_mapper_first.block<3, 1>(0, 3) = giEnuAtEpoch(0);
       have_mapper_velocity_frame = true;
@@ -4719,6 +4778,78 @@ RunResult runGnssInertialLidar4sConf(const Conf& conf, const std::string& repo_r
   const float kLidarViewRadius = 60.0f;
   const std::size_t kLidarViewMaxPoints = 40000;
 
+  // Project scans with their final poses once they leave the sliding window.
+  std::map<double, Eigen::Matrix4d> display_latest_poses;
+  Eigen::Matrix4d display_previous_pose = Eigen::Matrix4d::Identity();
+  double display_previous_raw = 0.0;
+  bool display_have_previous = false;
+  const auto projectDisplayScans = [&](double before_raw, bool flush) {
+    auto scan_it = display_scans.begin();
+    while (scan_it != display_scans.end()) {
+      const double raw = scan_it->first;
+      if (!flush && raw >= before_raw - 1e-9) break;
+      auto pose_it = display_latest_poses.find(raw);
+      if (pose_it == display_latest_poses.end()) {
+        scan_it = display_scans.erase(scan_it);
+        continue;
+      }
+      const DisplayScan& scan = scan_it->second;
+      const Eigen::Matrix4d& T_wb = pose_it->second;
+      const double span = raw - display_previous_raw;
+      bool interpolate = display_have_previous && span > 1e-6 && span < 0.5;
+      const Eigen::Matrix3d R_current = T_wb.block<3, 3>(0, 0);
+      const Eigen::Vector3d t_current = T_wb.block<3, 1>(0, 3);
+      if (interpolate) {
+        const Eigen::Matrix3d R_previous = display_previous_pose.block<3, 3>(0, 0);
+        const Eigen::Vector3d t_previous = display_previous_pose.block<3, 1>(0, 3);
+        const Eigen::Vector3d delta = t_current - t_previous;
+        Eigen::Quaterniond q_rel(R_previous.transpose() * R_current);
+        q_rel.normalize();
+        const double angle = 2.0 * std::acos(std::min(1.0, std::fabs(q_rel.w())));
+        if (delta.norm() > 2.0 || angle > 0.35) interpolate = false;
+      }
+      constexpr int kDeskewBins = 32;
+      std::array<Eigen::Matrix3d, kDeskewBins> R_bins;
+      std::array<Eigen::Vector3d, kDeskewBins> t_bins;
+      if (interpolate) {
+        const Eigen::Matrix3d R_previous = display_previous_pose.block<3, 3>(0, 0);
+        const Eigen::Vector3d t_previous = display_previous_pose.block<3, 1>(0, 3);
+        Eigen::Quaterniond q_relative(R_previous.transpose() * R_current);
+        q_relative.normalize();
+        const Eigen::Vector3d delta_t = t_current - t_previous;
+        for (int b = 0; b < kDeskewBins; ++b) {
+          const double ratio = (b + 0.5) / kDeskewBins;
+          const Eigen::Quaterniond q_at =
+              Eigen::Quaterniond::Identity().slerp(ratio, q_relative);
+          R_bins[b] = R_previous * q_at.toRotationMatrix();
+          t_bins[b] = t_previous + ratio * delta_t;
+        }
+      }
+      for (std::size_t q = 0; q < scan.body.size(); ++q) {
+        Eigen::Matrix3d R_at = R_current;
+        Eigen::Vector3d t_at = t_current;
+        if (interpolate && q < scan.rel_time.size()) {
+          const double ratio = std::min(
+              1.0, std::max(0.0, (scan.rel_time[q] + span) / span));
+          const int bin = std::min(
+              kDeskewBins - 1, std::max(0, static_cast<int>(ratio * kDeskewBins)));
+          R_at = R_bins[bin];
+          t_at = t_bins[bin];
+        }
+        Eigen::Vector3d world = R_at * scan.body[q] + t_at;
+        if (interpolate) {
+          const Eigen::Vector3d rigid = R_current * scan.body[q] + t_current;
+          if ((world - rigid).squaredNorm() > 16.0) world = rigid;
+        }
+        display_map.add(world, q < scan.intensity.size() ? scan.intensity[q] : 0.0f);
+      }
+      display_previous_pose = T_wb;
+      display_previous_raw = raw;
+      display_have_previous = true;
+      scan_it = display_scans.erase(scan_it);
+    }
+  };
+
   // One state per 10 Hz LiDAR scan; GNSS epochs attach to the scan that closes their interval.
   // The 1 Hz DD measurement interpolates between two 10 Hz states.
   const auto addScan = [&](double raw_stamp, const LidarPoseFrame* scan,
@@ -4745,7 +4876,7 @@ RunResult runGnssInertialLidar4sConf(const Conf& conf, const std::string& repo_r
       input.gnss_position_ecef = T_ECEF_G.block<3, 3>(0, 0) * p_G + T_ECEF_G.block<3, 1>(0, 3);
     }
     if (have_mapper_velocity_frame && conf.gnss_4s_velocity_prior_sigma > 0.0) {
-      Eigen::Matrix4d T_wb_mapper = scan->pose * T_bl;
+      Eigen::Matrix4d T_wb_mapper = scan->pose * T_bl.inverse();
       {
         const Eigen::Matrix4d T_Gb_mapper =
             T_Gb_mapper_first * (T_wb_mapper_first.inverse() * T_wb_mapper);
@@ -4828,13 +4959,19 @@ RunResult runGnssInertialLidar4sConf(const Conf& conf, const std::string& repo_r
       return true;
     }
     window.solve();
-    for (const auto& entry : window.solvedFramePoses()) {
-      solved_scan_poses[entry.first - imu_shift] = T_ECEF_G * entry.second;
+    const auto solved_poses = window.solvedFramePoses();
+    for (const auto& entry : solved_poses) {
+      const double raw_pose = entry.first - imu_shift;
+      solved_scan_poses[raw_pose] = T_ECEF_G * entry.second;
+      display_latest_poses[raw_pose] = entry.second;
+    }
+    if (!solved_poses.empty()) {
+      projectDisplayScans(solved_poses.front().first - imu_shift, false);
     }
     // Align the mapper map to G from the GNSS-only trajectory, independent of LiDAR factors.
     // Position-only fit gives yaw and translation; roll/pitch stay fixed.
     if (scan != nullptr && conf.gnss_lidar_4s_mapper_points) {
-      const Eigen::Vector3d mapper_body = (scan->pose * T_bl).block<3, 1>(0, 3);
+      const Eigen::Vector3d mapper_body = (scan->pose * T_bl.inverse()).block<3, 1>(0, 3);
       for (const auto& entry : attached) {
         const std::size_t ei = static_cast<std::size_t>(entry.first - epochs.data());
         if (ei < initial_positions.size()) {
@@ -4908,7 +5045,7 @@ RunResult runGnssInertialLidar4sConf(const Conf& conf, const std::string& repo_r
         if (index >= 0) {
           const LidarPoseFrame& frame = lidar_poses[static_cast<std::size_t>(index)];
           if (!have_T_G_lidar) {
-            T_G_lidar = state.T_wc * (frame.pose * T_bl).inverse();
+            T_G_lidar = state.T_wc * (frame.pose * T_bl.inverse()).inverse();
             have_T_G_lidar = true;
           }
           map_pairs.emplace_back(frame.pose.block<3, 1>(0, 3), T_ECEF_body.block<3, 1>(0, 3));
@@ -4919,42 +5056,24 @@ RunResult runGnssInertialLidar4sConf(const Conf& conf, const std::string& repo_r
       }
 
       if (progress != nullptr) {
-        // Live map: mapper world points rigidly aligned to ECEF, clipped to 60 m around the fused pose.
-        // Rebuilt every third epoch; the UI accumulates unseen points at 1 m.
+        // Live map: optimized-pose scan map, clipped to 60 m around the fused pose.
+        // Rebuilt every third epoch.
         if (output_count % 3 == 0) {
-          const std::size_t epoch_index = static_cast<std::size_t>(entry.first - epochs.data());
-          const Eigen::Vector3d centre =
-              epoch_index < initial_positions.size() ? giPositionAtEpoch(epoch_index)
-                                                     : T_ECEF_body.block<3, 1>(0, 3);
           lidar_view_xyz.clear();
           lidar_view_intensity.clear();
-          if (display_mapper) {
-            display_mapper->appendLocalEcef(centre, kLidarViewRadius, kLidarViewMaxPoints,
-                                            &lidar_view_xyz, &lidar_view_intensity);
-            if (lidar_view_xyz.empty() && !lidar_poses.empty()) {
-              display_mapper->appendLocalEcef(T_ECEF_body.block<3, 1>(0, 3), kLidarViewRadius,
-                                              kLidarViewMaxPoints, &lidar_view_xyz,
-                                              &lidar_view_intensity);
-            }
-            const bool periodic_refresh = output_count % 20 == 0;
-            const bool sparse_slice =
-                lidar_view_xyz.size() / 3 < kLidarViewMaxPoints / 4;
-            if (periodic_refresh || (sparse_slice && output_count % 5 == 0)) {
-              display_mapper->appendLocalEcef(centre, 1.0e9, 1000000,
-                                              &lidar_view_xyz, &lidar_view_intensity);
-            }
-            if (!lidar_view_xyz.empty()) ++lidar_view_generation;
-          } else if (use_cached_display) {
+          const std::vector<CloudPoint>& map_points = display_map.points();
+          if (!map_points.empty()) {
             const Eigen::Vector3d centre_g =
-                R_enu.transpose() * (centre - T_ECEF_G.block<3, 1>(0, 3));
+                R_enu.transpose() *
+                (T_ECEF_body.block<3, 1>(0, 3) - T_ECEF_G.block<3, 1>(0, 3));
             std::size_t inside = 0;
-            for (const CloudPoint& cp : display_map.points()) {
+            for (const CloudPoint& cp : map_points) {
               if ((cp.p.cast<double>() - centre_g).norm() <= kLidarViewRadius) ++inside;
             }
             const std::size_t stride =
                 std::max<std::size_t>(1, (inside + kLidarViewMaxPoints - 1) / kLidarViewMaxPoints);
             std::size_t seen = 0;
-            for (const CloudPoint& cp : display_map.points()) {
+            for (const CloudPoint& cp : map_points) {
               const Eigen::Vector3d world = cp.p.cast<double>();
               if ((world - centre_g).norm() > kLidarViewRadius) continue;
               if ((seen++ % stride) != 0) continue;
@@ -4965,23 +5084,7 @@ RunResult runGnssInertialLidar4sConf(const Conf& conf, const std::string& repo_r
               lidar_view_xyz.push_back(static_cast<float>(ecef.z()));
               lidar_view_intensity.push_back(cp.intensity);
             }
-            ++lidar_view_generation;
-          } else if (have_map_fit) {
-            const Eigen::Matrix4d T_map_ecef = T_ECEF_map;
-            const std::size_t stride =
-                std::max<std::size_t>(1, lidar_view_points.size() / kLidarViewMaxPoints);
-            std::size_t seen = 0;
-            for (const auto& p : lidar_view_points) {
-              const Eigen::Vector3d world = T_map_ecef.block<3, 3>(0, 0) * p.first.cast<double>() +
-                                            T_map_ecef.block<3, 1>(0, 3);
-              if ((world - centre).norm() > kLidarViewRadius) continue;
-              if ((seen++ % stride) != 0) continue;
-              lidar_view_xyz.push_back(static_cast<float>(world.x()));
-              lidar_view_xyz.push_back(static_cast<float>(world.y()));
-              lidar_view_xyz.push_back(static_cast<float>(world.z()));
-              lidar_view_intensity.push_back(p.second);
-            }
-            ++lidar_view_generation;
+            if (!lidar_view_xyz.empty()) ++lidar_view_generation;
           }
         }
         ProgressInfo info;
@@ -5003,9 +5106,9 @@ RunResult runGnssInertialLidar4sConf(const Conf& conf, const std::string& repo_r
       if (conf.debug_every > 0 &&
           (output_count < 5 || output_count % static_cast<std::size_t>(conf.debug_every) == 0)) {
         const Eigen::Vector3d p = T_ECEF_body.block<3, 1>(0, 3);
-        jo::logInfoF("gnss-il4: epoch %.1f window %d, p (%.2f %.2f %.2f), v %.2f, bg %.4f",
+        jo::logInfoF("gnss-il4: epoch %.1f window %d, p (%.2f %.2f %.2f), v %.2f, bg %.4f, lidar_map %d",
                      epoch->stamp, window.frames(), p.x(), p.y(), p.z(), state.v_wb.norm(),
-                     state.bg.norm());
+                     state.bg.norm(), state.lidar_map_edges);
       }
     }
     return true;
@@ -5026,8 +5129,8 @@ RunResult runGnssInertialLidar4sConf(const Conf& conf, const std::string& repo_r
          epochs[epoch_index].stamp < scan_files[scan_index].first - 1e-6) {
     ++epoch_index;  // only an epoch before the first scan has no bracketing interval
   }
-  const Eigen::Matrix3d R_lb = T_bl.block<3, 3>(0, 0).transpose();
-  const Eigen::Vector3d t_lb = -R_lb * T_bl.block<3, 1>(0, 3);
+  const Eigen::Matrix3d R_bl = T_bl.block<3, 3>(0, 0);
+  const Eigen::Vector3d t_bl = T_bl.block<3, 1>(0, 3);
   double previous_scan_stamp = scan_files[scan_index].first;
   for (; scan_index < scan_files.size(); ++scan_index) {
     if (cancel != nullptr && cancel->load()) {
@@ -5042,10 +5145,19 @@ RunResult runGnssInertialLidar4sConf(const Conf& conf, const std::string& repo_r
       continue;
     }
     loaded_scan.stamp = raw_stamp;
-    if (display_mapper) {
-      const Eigen::Vector3d reference_ecef =
-          R_enu * interpolatePosition(raw_stamp) + origin_ecef;
-      display_mapper->addScan(loaded_scan, raw_stamp, reference_ecef);
+    if (!use_cached_display) {
+      DisplayScan display_scan;
+      display_scan.body.reserve(loaded_scan.points.size());
+      display_scan.intensity.reserve(loaded_scan.points.size());
+      display_scan.rel_time.reserve(loaded_scan.points.size());
+      for (const auto& point : loaded_scan.points) {
+        const Eigen::Vector3d p(point.p.x(), point.p.y(), point.p.z());
+        display_scan.body.push_back(
+            T_bl.block<3, 3>(0, 0) * p + T_bl.block<3, 1>(0, 3));
+        display_scan.intensity.push_back(point.intensity);
+        display_scan.rel_time.push_back(point.rel_time);
+      }
+      display_scans[raw_stamp] = std::move(display_scan);
     }
     LidarPoseFrame scan;
     scan.stamp = raw_stamp;
@@ -5058,7 +5170,7 @@ RunResult runGnssInertialLidar4sConf(const Conf& conf, const std::string& repo_r
          k < loaded_scan.points.size() && scan.points_body.size() < max_points; k += stride) {
       const Eigen::Vector3d p(loaded_scan.points[k].p.x(), loaded_scan.points[k].p.y(),
                               loaded_scan.points[k].p.z());
-      scan.points_body.push_back(R_lb * p + t_lb);
+      scan.points_body.push_back(R_bl * p + t_bl);
       scan.intensity.push_back(loaded_scan.points[k].intensity);
     }
     const double span = raw_stamp - previous_scan_stamp;
@@ -5084,15 +5196,11 @@ RunResult runGnssInertialLidar4sConf(const Conf& conf, const std::string& repo_r
     result.error = "gnss-il4: no epoch produced a pose";
     return result;
   }
-  bool display_written = false;
-  if (display_mapper) {
-    display_written = display_mapper->writeMap(conf, repo_root, T_ECEF_G,
-                                               "gnss-inertial-lidar-4s");
-  }
-  if (!display_written && use_cached_display) {
+  projectDisplayScans(0.0, true);
+  if (!display_map.empty()) {
     writeGnssLidarCloudFromMap(conf, repo_root, display_map, T_ECEF_G,
                                "gnss-inertial-lidar-4s");
-  } else if (!display_written) {
+  } else if (have_map_fit && !lidar_poses.empty()) {
     writeGnssLidarCloud(conf, repo_root, lidar_poses, T_ECEF_map, have_map_fit, T_ECEF_G,
                         T_G_lidar, pose_stamps.front(), pose_stamps.back(),
                         "gnss-inertial-lidar-4s");

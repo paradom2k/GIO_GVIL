@@ -66,8 +66,8 @@ https://doi.org/10.5880/GFZ.1.1.2020.001)."  See the Ramatschi et al. (2019) ent
 |GNSS only|`gnss`|DD pseudorange/carrier-phase positions per epoch, no camera/IMU|built-in mode|
 |GNSS + INS (1 Hz)|`gnss-inertial`|32-epoch 1 Hz GNSS+IMU window; 15-state body pose/velocity/bias per epoch; DD pseudorange/carrier-phase|`conf/great\_campus0\*\_gi.conf`|
 |GNSS + INS + visual (4 s)|`gnss-inertial-epipolar`|45-state 10 Hz image chain + 20 Hz point-line factors + 1 Hz DD interpolated between states|`conf/great\_campus0\*\_gvi.conf`|
-|GNSS + INS + LiDAR (4 s)|`gnss-inertial-lidar`|45-state 10 Hz scan chain + online persistent point-plane map + 1 Hz DD|`conf/great\_campus0\*\_gli.conf`|
-|GNSS + INS + LiDAR + visual (4 s)|`gnss-inertial-lidar-epipolar`|45 scan states + 20 Hz point-line + persistent point-plane + 1 Hz DD|`conf/great\_campus0\*\_gvil.conf`|
+|GNSS + INS + LiDAR (4 s)|`gnss-inertial-lidar`|45-state 10 Hz scan chain + rebuildable local point-plane map + 1 Hz DD|`conf/great\_campus0\*\_gli.conf`|
+|GNSS + INS + LiDAR + visual (4 s)|`gnss-inertial-lidar-epipolar`|45 scan states + 20 Hz point-line + rebuildable local point-plane map + 1 Hz DD|`conf/great\_campus0\*\_gvil.conf`|
 
 The fused visual/LiDAR/GNSS branches share `src/vio/vio\_window` (a fixed-lag pose/velocity/bias window
 solved with g2o).  The ORB-SLAM3 visual modes use ORB-SLAM3's own tracking, local mapping and loop
@@ -80,12 +80,14 @@ window (`gnss\_gi\_frames = 32`), and DD code/carrier-phase as the only absolute
 * **GLI/GVIL/GVI** use the strict 4 s branch: 45 states on a 10 Hz grid (LiDAR scan states for
 GLI/GVIL, 10 Hz image states for GVI), 1 Hz DD interpolated between the same states, and 20 Hz visual
 observations attached with interpolation ratios.  There is no 1 Hz epoch state in these three routes.
-* **GLI/GVIL** feed `lidar\_scan\_body` points to an online persistent point-plane map; scans are loaded
-lazily and matched against the current online map.  There is no separate full-sequence LiDAR-only
-pre-pass.  **GVIL** adds the 20 Hz epipolar point-line factors on every third 10 Hz state (configurable
-with `gnss\_lidar\_4s\_visual\_keyframe`).  **GVI** is the visual-only counterpart and has no LiDAR map.
+* **GLI/GVIL** feed `lidar\_scan\_body` points to a local point-plane map that is rebuilt from the
+optimized window and recent keyframe poses each solve; scans are loaded lazily and point-to-plane
+correspondences are re-associated.  There is no separate full-sequence LiDAR-only pre-pass.  **GVIL**
+adds the 20 Hz epipolar point-line factors on every third 10 Hz state (configurable with
+`gnss\_lidar\_4s\_visual\_keyframe`).  `gnss\_lidar\_4s\_rebuild\_map` selects the rebuildable local map
+(default `on`).  **GVI** is the visual-only counterpart and has no LiDAR map.
 * GLI uses a synchronous `VioWindow`; GVIL and GVI use `AsyncVioWindow` with results drained at solve
-rate.  The display map is a separate online `LidarMapper` (GLI/GVIL) and does not feed the estimator.
+rate.  The UI and saved PCD maps are rendered from raw scan points at the optimized trajectory poses.
 * LI/LVI publish a separate 1 Hz state layer for the trajectory and UI.  When the asynchronous window's
 last result is older than 1.5 s (it can fall behind a 10 Hz scan stream), the current scan-to-map pose
 fills that sample; this keeps the written trajectory and the UI at an interval no larger than 1 s.
@@ -125,9 +127,9 @@ where configured, an absolute position prior (`gnss\_position\_sigma`).
 * The visual front end follows the stereo point-to-epipolar-line metric of Cvisic et al. (IEEE T-RO
 2023): ORB features, stereo matching and temporal tracking form 2D point-line residuals, with
 interpolated edges for 20 Hz images between 10 Hz states.
-* LiDAR scans are matched to an online persistent voxel map of planes; `EdgeLidarPlane` forms
-point-to-plane residuals (with `EdgeLidarRelative` fallback), and an optional mapper-point mode uses
-range-image normals.
+* LiDAR scans are matched to a local voxel map of planes rebuilt from the optimized window/keyframe
+  poses each solve (older routes keep the online persistent map).  `EdgeLidarPlane` / `EdgeBodyPlane`
+  form point-to-plane residuals, and an optional mapper-point mode uses range-image normals.
 
 ### Routes
 

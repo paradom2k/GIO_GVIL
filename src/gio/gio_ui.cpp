@@ -231,6 +231,7 @@ struct Shared {
   std::vector<float> map_build_xyz;      ///< worker-only until a snapshot is taken
   std::vector<float> map_build_intensity;
   std::unordered_map<std::uint64_t, std::size_t> map_keys;
+  double map_cell = 0.25;
   std::size_t cloud_generation_seen = 0;
   std::size_t map_snapshots = 0;
   float pose_qw = 1.0f, pose_qx = 0.0f, pose_qy = 0.0f, pose_qz = 0.0f;
@@ -361,18 +362,46 @@ void progressCallback(const gio::ProgressInfo& info, void* user) {
     shared->cloud_intensity.assign(info.cloud_intensity, info.cloud_intensity + info.cloud_count);
     if (info.cloud_generation != shared->cloud_generation_seen) {
       shared->cloud_generation_seen = info.cloud_generation;
-            // Accumulate one point per cubic metre, capped.
+            // Accumulate map points on an adaptive grid, capped.
       const std::size_t kMapPointCap = 4000000;
-      const double kMapCell = 1.0;
       const std::size_t before = shared->map_build_intensity.size();
+      for (int attempt = 0; attempt < 4 && shared->map_build_intensity.size() >= kMapPointCap; ++attempt) {
+        shared->map_cell *= 2.0;
+        shared->map_keys.clear();
+        std::vector<float> merged_xyz;
+        std::vector<float> merged_intensity;
+        merged_xyz.reserve(shared->map_build_intensity.size() / 2 + 1);
+        merged_intensity.reserve(shared->map_build_intensity.size() / 2 + 1);
+        shared->map_keys.reserve(shared->map_build_intensity.size() / 2 + 1);
+        for (std::size_t i = 0; i < shared->map_build_intensity.size(); ++i) {
+          const float px = shared->map_build_xyz[i * 3];
+          const float py = shared->map_build_xyz[i * 3 + 1];
+          const float pz = shared->map_build_xyz[i * 3 + 2];
+          const long long ix = static_cast<long long>(std::floor(px / shared->map_cell));
+          const long long iy = static_cast<long long>(std::floor(py / shared->map_cell));
+          const long long iz = static_cast<long long>(std::floor(pz / shared->map_cell));
+          const std::uint64_t key =
+              (static_cast<std::uint64_t>(ix * 73856093LL) ^
+               static_cast<std::uint64_t>(iy * 19349663LL) ^
+               static_cast<std::uint64_t>(iz * 83492791LL));
+          if (shared->map_keys.emplace(key, merged_intensity.size()).second) {
+            merged_xyz.push_back(px);
+            merged_xyz.push_back(py);
+            merged_xyz.push_back(pz);
+            merged_intensity.push_back(shared->map_build_intensity[i]);
+          }
+        }
+        shared->map_build_xyz.swap(merged_xyz);
+        shared->map_build_intensity.swap(merged_intensity);
+      }
       for (std::size_t i = 0; i < info.cloud_count && shared->map_build_intensity.size() < kMapPointCap; ++i) {
         const float px = cloud[i * 3];
         const float py = cloud[i * 3 + 1];
         const float pz = cloud[i * 3 + 2];
                 // Hash grid key for coordinates; avoids 21-bit packing overflow.
-        const long long ix = static_cast<long long>(std::floor(px / kMapCell));
-        const long long iy = static_cast<long long>(std::floor(py / kMapCell));
-        const long long iz = static_cast<long long>(std::floor(pz / kMapCell));
+        const long long ix = static_cast<long long>(std::floor(px / shared->map_cell));
+        const long long iy = static_cast<long long>(std::floor(py / shared->map_cell));
+        const long long iz = static_cast<long long>(std::floor(pz / shared->map_cell));
         const std::uint64_t key =
             (static_cast<std::uint64_t>(ix * 73856093LL) ^
              static_cast<std::uint64_t>(iy * 19349663LL) ^
@@ -395,7 +424,7 @@ void progressCallback(const gio::ProgressInfo& info, void* user) {
       }
             // Publish the map snapshot every fifth rebuild.
       const std::size_t snapshot_before = shared->map_snapshots;
-      if (++shared->map_snapshots % 5 == 0 || before == 0) {
+      if (++shared->map_snapshots % 2 == 0 || before == 0) {
         shared->map_xyz = std::make_shared<const std::vector<float> >(shared->map_build_xyz);
         shared->map_intensity = std::make_shared<const std::vector<float> >(shared->map_build_intensity);
       }
@@ -473,6 +502,8 @@ void workerMain(gio::Conf conf, std::string repo_root) {
       }
       std::printf("[map] final UI map %zu points, extent x %.1f..%.1f y %.1f..%.1f z %.1f..%.1f\n",
                   count, lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]);
+      g_shared.map_xyz = std::make_shared<const std::vector<float> >(g_shared.map_build_xyz);
+      g_shared.map_intensity = std::make_shared<const std::vector<float> >(g_shared.map_build_intensity);
     }
   }
   g_shared.running = false;
@@ -661,7 +692,7 @@ void drawTrajectory(float x, float y, float w, float h, const Shared& view) {
     if (have_map) {
       const std::vector<float>& map = *view.map_xyz;
       const std::vector<float>& tint = *view.map_intensity;
-      const std::size_t stride = std::max<std::size_t>(1, tint.size() / 60000);
+      const std::size_t stride = std::max<std::size_t>(1, tint.size() / 300000);
       for (std::size_t i = 0; i < tint.size(); i += stride) {
         float v = tint[i] / 70.0f;
         if (v < 0.0f) v = 0.0f;
@@ -1318,6 +1349,7 @@ int main(int argc, char** argv) {
       g_shared.map_build_xyz.clear();
       g_shared.map_build_intensity.clear();
       g_shared.map_keys.clear();
+      g_shared.map_cell = 0.25;
       g_shared.cloud_generation_seen = 0;
       g_shared.map_snapshots = 0;
       g_shared.frame_index = 0;
@@ -1549,6 +1581,7 @@ int main(int argc, char** argv) {
               g_shared.map_build_xyz.clear();
               g_shared.map_build_intensity.clear();
               g_shared.map_keys.clear();
+              g_shared.map_cell = 0.25;
               g_shared.cloud_generation_seen = 0;
               g_shared.map_snapshots = 0;
               g_shared.frame_index = 0;

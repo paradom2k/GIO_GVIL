@@ -99,6 +99,10 @@ struct VioOptions {
   /// Persistent keyframe map: a scan is inserted once when it leaves the window, and retained scans
   /// are matched against that map.
   bool joint_lidar_persistent = false;
+  /// Rebuildable local map: recent keyframe scans are re-projected with their optimized poses on
+  /// every solve and point-to-plane correspondences are re-associated.
+  bool joint_lidar_rebuild = false;
+  int joint_lidar_rebuild_keyframes = 30;
   double joint_lidar_keyframe_distance = 0.5;   ///< m between inserted map keyframes
   double joint_lidar_keyframe_degrees = 3.0;    ///< deg between inserted map keyframes
   int joint_lidar_map_cap = 300000;             ///< prune when 80% of this count is reached
@@ -370,6 +374,15 @@ class VioWindow {
   std::vector<float> joint_map_intensity_;
   std::vector<VioState> solved_interp_states_;
   std::vector<std::pair<double, Eigen::Matrix4d>> solved_frame_poses_;
+  struct LidarKeyframe {
+    Eigen::Matrix4d T_wb = Eigen::Matrix4d::Identity();
+    std::vector<Eigen::Vector3d> points_body;
+    std::vector<float> intensity;
+  };
+  /// Recent keyframe scans kept for the rebuildable local map.
+  std::deque<LidarKeyframe> rebuild_lidar_keyframes_;
+  bool has_rebuild_lidar_keyframe_ = false;
+  Eigen::Matrix4d last_rebuild_lidar_keyframe_ = Eigen::Matrix4d::Identity();
   /// Persistent LiDAR keyframe map: world xyz + intensity in w per voxel.
   std::map<std::array<int, 3>, std::vector<Eigen::Vector4d>> persistent_lidar_map_;
   bool has_persistent_keyframe_ = false;

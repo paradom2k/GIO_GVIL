@@ -4,9 +4,9 @@
   "origin_ecef": [-2267192.025919, 5008976.087372, 3221931.411789],
   "config": "E:\jo_gvil\recover_jo\GIO_GVIL_1.0/conf/great_campus02_gvil.conf",
   "mode": "gnss-inertial-lidar-epipolar-4s",
-  "points": 584080,
+  "points": 3444857,
   "intensity_min": 0.000000,
   "intensity_max": 255.000000,
-  "cell_size": 1.0,
-  "created": "20261216_183658"
+  "cell_size": 0.500000,
+  "created": "20261218_131721"
 }

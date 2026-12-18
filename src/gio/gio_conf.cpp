@@ -564,6 +564,12 @@ bool loadConf(const std::string& path, Conf* out, std::string* error) {
       else out->warnings.push_back(key + " = " + value + " is not on/off");
       continue;
     }
+    if (key == "gnss_lidar_4s_rebuild_map") {
+      bool b = false;
+      if (parseBool(value, &b)) out->gnss_lidar_4s_rebuild_map = b;
+      else out->warnings.push_back(key + " = " + value + " is not on/off");
+      continue;
+    }
     if (key == "gnss_lidar_4s_visual_matches") {
       double v = 0.0;
       if (parseDouble(value, &v) && v >= 20.0 && v <= 1600.0) {

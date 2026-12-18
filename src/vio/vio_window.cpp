@@ -1135,7 +1135,7 @@ void VioWindow::optimise() {
   // Joint trajectory map: rebuild the point-to-plane map from current window poses each solve and add
   // residuals for every retained frame.
   std::vector<std::pair<EdgeBodyPlane*, int>> joint_lidar_edges;
-  if (options_.joint_lidar_map) {
+  if (options_.joint_lidar_map || options_.joint_lidar_rebuild) {
     struct MapPoint {
       Eigen::Vector3d world;
       int frame = -1;
@@ -1146,6 +1146,27 @@ void VioWindow::optimise() {
     using VoxelKey = std::array<int, 3>;
     const double voxel = std::max(0.10, options_.joint_lidar_voxel);
     std::map<VoxelKey, std::vector<MapPoint>> map;
+    const auto addPoint = [&](const Eigen::Vector3d& world, int source, float intensity) {
+      const VoxelKey key = {static_cast<int>(std::floor(world.x() / voxel)),
+                            static_cast<int>(std::floor(world.y() / voxel)),
+                            static_cast<int>(std::floor(world.z() / voxel))};
+      // Cap each voxel at 20 points.
+      if (map[key].size() < 20) {
+        map[key].push_back(MapPoint{world, source, intensity});
+      }
+    };
+    if (options_.joint_lidar_rebuild) {
+      for (std::size_t k = 0; k < rebuild_lidar_keyframes_.size(); ++k) {
+        const LidarKeyframe& keyframe = rebuild_lidar_keyframes_[k];
+        const Eigen::Matrix3d R = keyframe.T_wb.block<3, 3>(0, 0);
+        const Eigen::Vector3d t = keyframe.T_wb.block<3, 1>(0, 3);
+        for (std::size_t j = 0; j < keyframe.points_body.size(); ++j) {
+          const float intensity =
+              j < keyframe.intensity.size() ? keyframe.intensity[j] : 0.0f;
+          addPoint(R * keyframe.points_body[j] + t, -1 - static_cast<int>(k), intensity);
+        }
+      }
+    }
     for (int i = 0; i < n; ++i) {
       const Frame& frame = frames_[static_cast<std::size_t>(i)];
       if (frame.lidar_scan_body.empty()) {
@@ -1157,13 +1178,7 @@ void VioWindow::optimise() {
         const Eigen::Vector3d world = pose.Rwb * body + pose.twb;
         const float intensity =
             k < frame.lidar_scan_intensity.size() ? frame.lidar_scan_intensity[k] : 0.0f;
-        const VoxelKey key = {static_cast<int>(std::floor(world.x() / voxel)),
-                              static_cast<int>(std::floor(world.y() / voxel)),
-                              static_cast<int>(std::floor(world.z() / voxel))};
-        // Cap each voxel at 20 points.
-        if (map[key].size() < 20) {
-          map[key].push_back(MapPoint{world, i, intensity});
-        }
+        addPoint(world, i, intensity);
         joint_map_xyz_.push_back(static_cast<float>(world.x()));
         joint_map_xyz_.push_back(static_cast<float>(world.y()));
         joint_map_xyz_.push_back(static_cast<float>(world.z()));
@@ -1173,7 +1188,9 @@ void VioWindow::optimise() {
     const double sigma = std::max(1e-3, options_.joint_lidar_sigma);
     const double information = 1.0 / (sigma * sigma);
     int max_points = std::max(20, options_.joint_lidar_max_points);
-    for (int i = 0; i < n; ++i) {
+    const int first_frame =
+        (options_.joint_lidar_rebuild && options_.fix_oldest) ? 1 : 0;
+    for (int i = first_frame; i < n; ++i) {
       const Frame& frame = frames_[static_cast<std::size_t>(i)];
       if (frame.lidar_scan_body.empty()) {
         continue;
@@ -1747,6 +1764,8 @@ void VioWindow::optimise() {
       state.v_wb = (1.0 - r) * previous.v + r * newest.v;
       state.bg = (1.0 - r) * previous.bg + r * newest.bg;
       state.ba = (1.0 - r) * previous.ba + r * newest.ba;
+      state.lidar_relative_edges = state_.lidar_relative_edges;
+      state.lidar_map_edges = state_.lidar_map_edges;
       solved_interp_states_.push_back(state);
     }
   }
@@ -2659,6 +2678,44 @@ void VioWindow::optimise() {
     has_prior_ = false;
     prior_ = ORB_SLAM3::MarginalizationPrior();
     std::fprintf(stderr, "VIO: marginalization failed, the next window has no prior\n");
+  }
+  // Keep recent leaving scans as keyframes for the rebuildable local map.
+  if (options_.lidar && options_.joint_lidar_rebuild) {
+    const double kf_distance = std::max(0.05, options_.joint_lidar_keyframe_distance);
+    const double kf_angle =
+        std::max(1e-3, options_.joint_lidar_keyframe_degrees * 3.14159265358979323846 / 180.0);
+    const std::size_t max_keyframes =
+        static_cast<std::size_t>(std::max(1, options_.joint_lidar_rebuild_keyframes));
+    for (int d = 0; d < drop_count && d < static_cast<int>(frames_.size()); ++d) {
+      const Frame& frame = frames_[static_cast<std::size_t>(d)];
+      if (frame.lidar_scan_body.empty()) {
+        continue;
+      }
+      Eigen::Matrix4d T_wb = Eigen::Matrix4d::Identity();
+      T_wb.block<3, 3>(0, 0) = frame.pose.Rwb;
+      T_wb.block<3, 1>(0, 3) = frame.pose.twb;
+      if (has_rebuild_lidar_keyframe_) {
+        const double distance =
+            (T_wb.block<3, 1>(0, 3) - last_rebuild_lidar_keyframe_.block<3, 1>(0, 3)).norm();
+        const double angle = ORB_SLAM3::LogSO3(
+                                 last_rebuild_lidar_keyframe_.block<3, 3>(0, 0).transpose() *
+                                 T_wb.block<3, 3>(0, 0))
+                                 .norm();
+        if (distance < kf_distance && angle < kf_angle) {
+          continue;
+        }
+      }
+      LidarKeyframe keyframe;
+      keyframe.T_wb = T_wb;
+      keyframe.points_body = frame.lidar_scan_body;
+      keyframe.intensity = frame.lidar_scan_intensity;
+      rebuild_lidar_keyframes_.push_back(std::move(keyframe));
+      while (rebuild_lidar_keyframes_.size() > max_keyframes) {
+        rebuild_lidar_keyframes_.pop_front();
+      }
+      last_rebuild_lidar_keyframe_ = T_wb;
+      has_rebuild_lidar_keyframe_ = true;
+    }
   }
   // Insert leaving scans into the persistent map at their solved poses, keyframed by distance and
   // angle.

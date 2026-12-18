@@ -176,7 +176,7 @@ RunResult runLidarConf(const Conf& conf, const std::string& repo_root,
       state.bg = gyro_sum / static_cast<float>(n);
       const Eigen::Vector3f acc_mean = acc_sum / static_cast<float>(n);
       // First scan defines the world frame; align the body pose with the LiDAR extrinsic.
-      state.T_wb = state.T_bl;
+      state.T_wb = state.T_bl.inverse();
       state.g_w = -(state.T_wb.rotationMatrix() * acc_mean);
       state.last_stamp = state.imu.front().stamp;
       state.ready = true;
@@ -767,7 +767,7 @@ RunResult runLidarConf(const Conf& conf, const std::string& repo_root,
       corrected_p = state.T_wb.translation();
       corrected_t = state.last_stamp;
       propagate(&state, scan.stamp);
-      guess = state.T_wb * state.T_bl.inverse();
+      guess = state.T_wb * state.T_bl;
       guess_is_imu = true;
     } else if (have_last && have_prev) {
       guess = last_pose * (prev_pose.inverse() * last_pose);
@@ -822,8 +822,8 @@ RunResult runLidarConf(const Conf& conf, const std::string& repo_root,
       } else if (lvi || persistent_lidar_run) {
         // Feed the scan point cloud in the body frame.
         const Eigen::Matrix4d T_bl_m = matrix4d(state.T_bl);
-        const Eigen::Matrix3d R_lb = T_bl_m.block<3, 3>(0, 0).transpose();
-        const Eigen::Vector3d t_lb = -R_lb * T_bl_m.block<3, 1>(0, 3);
+        const Eigen::Matrix3d R_bl = T_bl_m.block<3, 3>(0, 0);
+        const Eigen::Vector3d t_bl = T_bl_m.block<3, 1>(0, 3);
         const std::size_t max_points = 300;
         const std::size_t stride =
             std::max<std::size_t>(1, (scan.points.size() + max_points - 1) / max_points);
@@ -832,7 +832,7 @@ RunResult runLidarConf(const Conf& conf, const std::string& repo_root,
         for (std::size_t k = 0; k < scan.points.size() && input.lidar_scan_body.size() < max_points;
              k += stride) {
           const Eigen::Vector3d p(scan.points[k].p.x(), scan.points[k].p.y(), scan.points[k].p.z());
-          input.lidar_scan_body.push_back(R_lb * p + t_lb);
+          input.lidar_scan_body.push_back(R_bl * p + t_bl);
           input.lidar_scan_intensity.push_back(scan.points[k].intensity);
         }
       } else {
@@ -917,7 +917,7 @@ RunResult runLidarConf(const Conf& conf, const std::string& repo_root,
 
     // Feed the inertial prediction state from the scan-to-map pose.
     if (inertial && state.ready) {
-      const Sophus::SE3f T_wb = pose * state.T_bl;
+      const Sophus::SE3f T_wb = pose * state.T_bl.inverse();
       const double dt = scan.stamp - corrected_t;
       if (dt > 1e-6) {
         const Eigen::Vector3f v = (T_wb.translation() - corrected_p) / static_cast<float>(dt);

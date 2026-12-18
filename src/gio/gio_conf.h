@@ -393,6 +393,8 @@ struct Conf {
   int gnss_lidar_4s_frames = 45;
     /// Use mapper scan-to-map point-plane rows instead of rebuilding the map.
   bool gnss_lidar_4s_mapper_points = false;
+    /// Rebuild the local point-plane map from optimized window/keyframe poses each solve (scheme A).
+  bool gnss_lidar_4s_rebuild_map = true;
     /// Per-image cap on 20 Hz epipolar matches in the 4 s GVLI window.
   int gnss_lidar_4s_visual_matches = 100;
     /// Add visual point-line factors every Nth 10 Hz scan state.
