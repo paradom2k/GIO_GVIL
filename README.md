@@ -124,9 +124,9 @@ where configured, an absolute position prior (`gnss\_position\_sigma`).
 
 ### Visual and LiDAR factors
 
-* The visual front end follows the stereo point-to-epipolar-line metric of Cvisic et al. (IEEE T-RO
-2023): ORB features, stereo matching and temporal tracking form 2D point-line residuals, with
-interpolated edges for 20 Hz images between 10 Hz states.
+* The visual front end follows the SOFT2 stereo point-to-epipolar-line metric of Cvišić et al.
+(IEEE T-RO 2023): ORB features, stereo matching and temporal tracking form 2D point-line residuals,
+with interpolated edges for 20 Hz images between 10 Hz states.
 * LiDAR scans are matched to a local voxel map of planes rebuilt from the optimized window/keyframe
   poses each solve (older routes keep the online persistent map).  `EdgeLidarPlane` / `EdgeBodyPlane`
   form point-to-plane residuals, and an optional mapper-point mode uses range-image normals.
@@ -320,6 +320,17 @@ and the BSD-2-Clause license text.
   doi       = {10.1109/ICRA.2011.5979949}
 }
 
+@ARTICLE{9835150,
+	author={Cvišić, Igor and Marković, Ivan and Petrović, Ivan},
+	journal={IEEE Transactions on Robotics}, 
+	title={SOFT2: Stereo Visual Odometry for Road Vehicles Based on a Point-to-Epipolar-Line Metric}, 
+	year={2023},
+	volume={39},
+	number={1},
+	pages={273-288},
+	keywords={Cameras;Uncertainty;Location awareness;Trajectory;Robot vision systems;Feature extraction;Stereo vision;Online calibration;point-to-epipolar-line metric;road vehicle localization;stereo visual odometry},
+	doi={10.1109/TRO.2022.3188121}}
+
 @inproceedings{wenzel2020fourseasons,
   author    = {Wenzel, Patrick and Wang, Rui and Yang, Nan and Cremers, Daniel},
   title     = {4Seasons: A Cross-Season Dataset for Multi-Weather SLAM in Autonomous Driving},
@@ -350,9 +361,10 @@ and the BSD-2-Clause license text.
 }
 ```
 
-The epipolar point-to-epipolar-line visual front end follows the method of Cvisic et al.,
-"Stereo Visual Odometry for Road Vehicles Based on a Point-to-Epipolar-Line Metric" (IEEE T-RO 2023);
-see `src/epipolar/epipolar\_vo.h` for the attribution note.
+The epipolar point-to-epipolar-line visual front end follows SOFT2 by Cvišić et al. (2023),
+"SOFT2: Stereo Visual Odometry for Road Vehicles Based on a Point-to-Epipolar-Line Metric"
+(IEEE Transactions on Robotics, 39(1):273--288, 2023; DOI 10.1109/TRO.2022.3188121;
+BibTeX key `9835150`); see `src/epipolar/epipolar\_vo.h` for the attribution note.
 
 For Sophus, cite or acknowledge the Sophus library by Hauke Strasdat and Steven Lovegrove
 ([https://github.com/strasdat/Sophus](https://github.com/strasdat/Sophus)).  For the GREAT sequences,
