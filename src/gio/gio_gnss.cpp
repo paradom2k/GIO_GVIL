@@ -147,7 +147,7 @@ bool estimateInitialAttitude(const std::vector<ImuSample>& imu,
                              double max_heading_change_deg = 12.0,
                              double first_span = 1.0,
                              double second_span = 2.0) {
-  if (R_G_body == nullptr || stamps.size() < 8 || stamps.size() != enu.size()) {
+  if (R_G_body == nullptr || stamps.size() < 4 || stamps.size() != enu.size()) {
     return false;
   }
   constexpr double kPi = 3.14159265358979323846;
@@ -157,64 +157,13 @@ bool estimateInitialAttitude(const std::vector<ImuSample>& imu,
     while (angle < -pi) angle += 2.0 * pi;
     return angle;
   };
-  auto heading_between = [&](std::size_t a, std::size_t b, double* heading, double* speed) {
-    const double dt = stamps[b] - stamps[a];
-    if (dt < 0.2) {
-      return false;
-    }
-    const Eigen::Vector3d velocity = (enu[b] - enu[a]) / dt;
-    if (velocity.head<2>().norm() < 0.3) {
-      return false;
-    }
-    *heading = std::atan2(velocity.x(), velocity.y());
-    *speed = velocity.head<2>().norm();
-    return true;
-  };
 
-  // Course over a stable moving GNSS segment, as the body +y heading.
-  std::size_t t1 = 0;
-  double course = 0.0;
-  for (std::size_t i = 1; i + 2 < stamps.size(); ++i) {
-    std::size_t j = i;
-    while (j + 1 < stamps.size() && stamps[j] - stamps[i] < first_span) {
-      ++j;
-    }
-    std::size_t k = j;
-    while (k + 1 < stamps.size() && stamps[k] - stamps[j] < second_span) {
-      ++k;
-    }
-    if (k <= j) {
-      continue;
-    }
-    double first_heading = 0.0, first_speed = 0.0;
-    double second_heading = 0.0, second_speed = 0.0;
-    if (!heading_between(i, j, &first_heading, &first_speed) ||
-        !heading_between(j, k, &second_heading, &second_speed)) {
-      continue;
-    }
-    if (first_speed < min_speed || second_speed < min_speed) {
-      continue;
-    }
-    if (std::fabs(wrap(first_heading - second_heading)) >
-        max_heading_change_deg * kPi / 180.0) {
-      continue;
-    }
-    t1 = j;
-    course = first_heading;
-    break;
-  }
-  if (t1 == 0) {
-    return false;
-  }
-
-  // Gyro bias estimate from the stationary start.
+  // Gyro bias estimate from a stationary start.
   Eigen::Vector3d gyro_sum = Eigen::Vector3d::Zero();
   std::size_t gyro_count = 0;
   const double bias_until = stamps.front() + 2.0;
   for (const ImuSample& sample : imu) {
-    if (sample.stamp > bias_until) {
-      break;
-    }
+    if (sample.stamp > bias_until) break;
     gyro_sum += Eigen::Vector3d(sample.gyro.x, sample.gyro.y, sample.gyro.z);
     ++gyro_count;
   }
@@ -223,39 +172,127 @@ bool estimateInitialAttitude(const std::vector<ImuSample>& imu,
     bias = gyro_sum / static_cast<double>(gyro_count);
   }
 
-  // Body rotation from t0 to t1, integrated from the gyro.
+  std::size_t first_move = stamps.size();
+  for (std::size_t a = 0; a + 1 < stamps.size(); ++a) {
+    std::size_t b = a + 1;
+    while (b < stamps.size() && stamps[b] - stamps[a] < 1.0) ++b;
+    if (b >= stamps.size()) break;
+    const double span = stamps[b] - stamps[a];
+    const Eigen::Vector3d dp = enu[b] - enu[a];
+    if (std::hypot(dp.x(), dp.y()) / span > 0.5) {
+      first_move = a;
+      break;
+    }
+  }
+  if (first_move >= stamps.size() || stamps.size() - first_move < 4) return false;
+
+  const std::size_t begin = first_move;
+  const std::size_t end = std::min(stamps.size(), begin + 60);
+  const std::size_t count = end - begin;
+  std::vector<Eigen::Matrix3d> rel(count, Eigen::Matrix3d::Identity());
   Eigen::Matrix3d relative = Eigen::Matrix3d::Identity();
   double previous = stamps.front();
+  std::size_t next = begin;
   for (const ImuSample& sample : imu) {
+    if (next >= end) break;
     if (sample.stamp <= stamps.front()) {
       previous = sample.stamp;
       continue;
     }
-    if (sample.stamp > stamps[t1]) {
-      break;
-    }
     const double dt = sample.stamp - previous;
-    if (dt > 1e-6) {
+    if (dt > 1e-9) {
       relative = relative * expSO3((Eigen::Vector3d(sample.gyro.x, sample.gyro.y,
-                                                   sample.gyro.z) -
+                                                     sample.gyro.z) -
                                     bias) *
                                    dt);
     }
     previous = sample.stamp;
+    while (next < end && sample.stamp >= stamps[next] - 1e-9) {
+      rel[next - begin] = relative;
+      ++next;
+    }
   }
+  for (; next < end; ++next) rel[next - begin] = relative;
 
-  const Eigen::Matrix3d base_at_t1 = R0 * relative;
-  const double current_heading = std::atan2(base_at_t1(0, 1), base_at_t1(1, 1));
-  // Rotate about ENU z to align the body +y heading with the course.
-  const double theta = wrap(-(course - current_heading));
+  // Average GNSS course residuals over moving pairs with gyro-compensated midpoint attitude.
+  struct PairSample {
+    double delta;
+    double weight;
+  };
+  std::vector<PairSample> pairs;
+  const double span_lo = std::max(0.3, first_span * 0.5);
+  const double span_hi = std::max(5.0, first_span + second_span);
+  const double max_turn = max_heading_change_deg * kPi / 180.0;
+  for (std::size_t a = 0; a < count; ++a) {
+    for (std::size_t b = a + 1; b < count; ++b) {
+      const double span = stamps[begin + b] - stamps[begin + a];
+      if (span < span_lo || span > span_hi) continue;
+      const Eigen::Vector3d dp = enu[begin + b] - enu[begin + a];
+      const double distance = std::hypot(dp.x(), dp.y());
+      if (distance < 1.0 || distance / span < min_speed) continue;
+      const Eigen::Matrix3d dR = rel[a].transpose() * rel[b];
+      if (ORB_SLAM3::LogSO3(dR).norm() > max_turn) continue;
+      const Eigen::Matrix3d Rmid = R0 * rel[a] * expSO3(0.5 * ORB_SLAM3::LogSO3(dR));
+      const double course = std::atan2(dp.x(), dp.y());
+      const double body_bearing = std::atan2(Rmid(0, 1), Rmid(1, 1));
+      pairs.push_back(PairSample{wrap(course - body_bearing), distance});
+    }
+  }
+  if (pairs.size() < 3) return false;
+  const auto meanDelta = [](const std::vector<PairSample>& samples) {
+    double sin_sum = 0.0, cos_sum = 0.0;
+    for (const PairSample& sample : samples) {
+      sin_sum += sample.weight * std::sin(sample.delta);
+      cos_sum += sample.weight * std::cos(sample.delta);
+    }
+    return std::atan2(sin_sum, cos_sum);
+  };
+  const double first_mean = meanDelta(pairs);
+  const double inlier_limit = std::max(15.0, max_heading_change_deg * 1.5) * kPi / 180.0;
+  std::vector<PairSample> inliers;
+  double total_weight = 0.0;
+  for (const PairSample& sample : pairs) {
+    if (std::fabs(wrap(sample.delta - first_mean)) <= inlier_limit) {
+      inliers.push_back(sample);
+      total_weight += sample.weight;
+    }
+  }
+  if (inliers.size() < 3 || total_weight < 8.0) return false;
+  const double delta_mean = meanDelta(inliers);
+  double residual = 0.0;
+  for (const PairSample& sample : inliers) {
+    const double d = wrap(sample.delta - delta_mean);
+    residual += sample.weight * d * d;
+  }
+  if (std::sqrt(residual / total_weight) > inlier_limit) return false;
+
+  const double theta = wrap(-delta_mean);
   const Eigen::Matrix3d Rz =
       Eigen::AngleAxisd(theta, Eigen::Vector3d::UnitZ()).toRotationMatrix();
   *R_G_body = Rz * R0;
   if (detail != nullptr) {
-    *detail = "course " + std::to_string(course * 180.0 / kPi) + " deg at t=" +
-              std::to_string(stamps[t1]);
+    *detail = "gyro-averaged course " + std::to_string(delta_mean * 180.0 / kPi) +
+              " deg over " + std::to_string(inliers.size()) + " pair(s)";
   }
   return true;
+}
+
+double staticBiasWindow(const std::vector<double>& stamps,
+                        const std::vector<Eigen::Vector3d>& positions,
+                        double max_seconds) {
+  if (stamps.size() < 2 || positions.size() != stamps.size()) return 2.0;
+  double duration = max_seconds;
+  for (std::size_t i = 0; i + 1 < positions.size(); ++i) {
+    std::size_t j = i + 1;
+    while (j < positions.size() && stamps[j] - stamps[i] < 2.0) ++j;
+    if (j >= positions.size()) break;
+    const double span = stamps[j] - stamps[i];
+    if ((positions[j] - positions[i]).norm() / span > 0.35) {
+      duration = std::min(max_seconds, stamps[i] - stamps.front());
+      break;
+    }
+  }
+  return std::max(2.0, duration);
 }
 
 /// Estimate initial body-to-ENU attitude from IMU gravity and GNSS-only positions.
@@ -1940,7 +1977,7 @@ static bool initialAttitudeStreaming(GiSmoothedProvider* provider,
       return false;
     }
     previous = available;
-    if (available < 8) continue;
+    if (available < std::min<std::size_t>(48, epochs.size())) continue;
     if (!provider->copyPrefix(available, &prefix, cancel, &error)) continue;
     std::vector<double> stamps(available);
     std::vector<Eigen::Vector3d> enu(available);
@@ -2150,6 +2187,7 @@ RunResult runGnssInertialEpipolarConf(const Conf& conf, const std::string& repo_
   vio_options.t_bc = T_bc.block<3, 1>(0, 3);
   vio_options.bf = conf.camera.fx * conf.baseline;
   vio_options.visual_sigma = conf.epipolar_vio_visual_sigma;
+  vio_options.visual_huber_delta = conf.epipolar_vio_visual_huber;
   // `lidar` also enables the visual-relative edge block in VioWindow.
   // The joint map is gated by `use_lidar`.
   vio_options.lidar = use_lidar || visual_local_ba;
@@ -2179,6 +2217,7 @@ RunResult runGnssInertialEpipolarConf(const Conf& conf, const std::string& repo_
   vio_options.gnss_code_huber_delta = conf.gnss_code_huber;
   vio_options.gnss_position_sigma = conf.gnss_position_sigma;
   vio_options.gnss_yaw_sigma = 0.0;       // attitude comes from IMU/gravity and visual factors
+  vio_options.gnss_gauge_rot_sigma = conf.gnss_gauge_rot_deg * 3.14159265358979323846 / 180.0;
   vio_options.gnss_float_ambiguity = conf.gnss_float_ambiguity;  // float ambiguity; fixed arcs use ambiguity_fixed
   vio_options.gnss_phase_gate = 1.0;
   vio_options.gnss_ambiguity_prior_sigma = conf.gnss_ambiguity_prior;  // prior sigma for unfixed phase bias
@@ -2243,12 +2282,15 @@ RunResult runGnssInertialEpipolarConf(const Conf& conf, const std::string& repo_
     vio_options.initial_gyro_scale = Eigen::Vector3d::Ones();
     vio_options.initial_accel_scale = Eigen::Vector3d::Ones();
     vio_options.imu_scale_prior_sigma = 0.005;
+    std::vector<double> early_stamps(epochs.size());
+    for (std::size_t i = 0; i < epochs.size(); ++i) early_stamps[i] = epochs[i].stamp;
+    const double static_window = staticBiasWindow(early_stamps, initial_positions, 30.0);
     Eigen::Vector3d static_gyro = Eigen::Vector3d::Zero();
     Eigen::Vector3d static_accel = Eigen::Vector3d::Zero();
     std::size_t static_count = 0;
     for (const ImuSample& sample : imu) {
       if (sample.stamp < epochs.front().stamp) continue;
-      if (sample.stamp > epochs.front().stamp + 2.0) break;
+      if (sample.stamp > epochs.front().stamp + static_window) break;
       static_gyro += Eigen::Vector3d(sample.gyro.x, sample.gyro.y, sample.gyro.z);
       static_accel += Eigen::Vector3d(sample.accel.x, sample.accel.y, sample.accel.z);
       ++static_count;
@@ -2261,8 +2303,6 @@ RunResult runGnssInertialEpipolarConf(const Conf& conf, const std::string& repo_
     static_accel *= conf.imu_accel_scale;
     const Eigen::Vector3d gravity_body =
         initial_R_G_body.transpose() * Eigen::Vector3d(0.0, 0.0, conf.imu.gravity);
-    std::vector<double> early_stamps(epochs.size());
-    for (std::size_t i = 0; i < epochs.size(); ++i) early_stamps[i] = epochs[i].stamp;
     if (startsMoving(early_stamps, initial_positions)) {
       vio_options.initial_bg = Eigen::Vector3d::Zero();
       vio_options.initial_ba = Eigen::Vector3d::Zero();
@@ -2741,7 +2781,6 @@ RunResult runGnssInertialEpipolarConf(const Conf& conf, const std::string& repo_
           last_reported_T = T_ECEF_body;
           last_reported_stamp = epoch_stamp;
           have_reported_T = true;
-          R_G_body = state.T_wc.block<3, 3>(0, 0);
           pose_stamps.push_back(epoch_stamp);
           pose_T.push_back(T_report);
         } else {
@@ -2939,19 +2978,43 @@ RunResult runGnssInertialEpipolarConf(const Conf& conf, const std::string& repo_
         double previous = last_stamp;
         auto it = std::lower_bound(imu.begin(), imu.end(), last_stamp,
                                    [](const ImuSample& s, double t) { return s.stamp < t; });
+        VioImuSample last_sample;
+        bool have_last = false;
         for (; it != imu.end() && it->stamp <= stamp + 1e-9; ++it) {
           if (it->stamp <= last_stamp + 1e-9) continue;
           const double end = std::min(it->stamp, stamp);
           const double dt = end - previous;
-          if (dt <= 1e-9) break;
-          VioImuSample sample;
-          sample.stamp = end;
-          sample.accel = Eigen::Vector3d(it->accel.x, it->accel.y, it->accel.z);
-          sample.gyro = Eigen::Vector3d(it->gyro.x, it->gyro.y, it->gyro.z);
-          samples.push_back(sample);
-          R_G_body = R_G_body * expSO3((sample.gyro - bg) * dt);
+          if (dt <= 1e-9) continue;
+          last_sample.stamp = end;
+          last_sample.accel = Eigen::Vector3d(it->accel.x, it->accel.y, it->accel.z);
+          last_sample.gyro = Eigen::Vector3d(it->gyro.x, it->gyro.y, it->gyro.z);
+          samples.push_back(last_sample);
+          R_G_body = R_G_body * expSO3((last_sample.gyro - bg) * dt);
           previous = end;
+          have_last = true;
           if (end >= stamp - 1e-9) break;
+        }
+        if (previous < stamp - 1e-9) {
+          if (!have_last) {
+            auto before = std::lower_bound(imu.begin(), imu.end(), stamp,
+                                           [](const ImuSample& s, double t) {
+                                             return s.stamp < t;
+                                           });
+            if (before != imu.begin()) {
+              --before;
+              last_sample.accel =
+                  Eigen::Vector3d(before->accel.x, before->accel.y, before->accel.z);
+              last_sample.gyro =
+                  Eigen::Vector3d(before->gyro.x, before->gyro.y, before->gyro.z);
+              have_last = true;
+            }
+          }
+          if (have_last) {
+            const double dt = stamp - previous;
+            last_sample.stamp = stamp;
+            samples.push_back(last_sample);
+            R_G_body = R_G_body * expSO3((last_sample.gyro - bg) * dt);
+          }
         }
       }
       const Eigen::Vector3d p_G = R_enu.transpose() * (positionAt(raw) - origin_ecef);
@@ -2991,8 +3054,8 @@ RunResult runGnssInertialEpipolarConf(const Conf& conf, const std::string& repo_
       }
       // Visual keyframes: every Nth scan state carries point-line factors;
       // the scan/IMU/GNSS chain stays at 10 Hz.
-      const int visual_keyframe = std::max(1, conf.gnss_lidar_4s_visual_keyframe);
-      if (!pending_visuals.empty() &&
+      const int visual_keyframe = conf.gnss_lidar_4s_visual_keyframe;
+      if (visual_keyframe > 0 && !pending_visuals.empty() &&
           static_cast<int>(scan_index) % visual_keyframe == 0) {
         input.visual_interp = std::move(pending_visuals);
       }
@@ -4635,14 +4698,16 @@ RunResult runGnssInertialLidar4sConf(const Conf& conf, const std::string& repo_r
   vio_options.slide_velocity_sigma = 0.05;
   // Hold the parked-start gyro bias estimate.
   vio_options.fix_biases = true;
-  // Estimate IMU biases from the first 2 s when the vehicle starts parked.
-  // The 1 Hz window's free biases are not reused here.
+  // Estimate IMU biases over the parked prefix when the vehicle starts stationary.
+  std::vector<double> early_stamps(epochs.size());
+  for (std::size_t i = 0; i < epochs.size(); ++i) early_stamps[i] = epochs[i].stamp;
+  const double static_window = staticBiasWindow(early_stamps, initial_positions, 30.0);
   Eigen::Vector3d static_gyro = Eigen::Vector3d::Zero();
   Eigen::Vector3d static_accel = Eigen::Vector3d::Zero();
   std::size_t static_count = 0;
   for (const ImuSample& sample : imu) {
     if (sample.stamp < epochs.front().stamp) continue;
-    if (sample.stamp > epochs.front().stamp + 2.0) break;
+    if (sample.stamp > epochs.front().stamp + static_window) break;
     static_gyro += Eigen::Vector3d(sample.gyro.x, sample.gyro.y, sample.gyro.z);
     static_accel += Eigen::Vector3d(sample.accel.x, sample.accel.y, sample.accel.z);
     ++static_count;
@@ -4655,8 +4720,6 @@ RunResult runGnssInertialLidar4sConf(const Conf& conf, const std::string& repo_r
   static_accel *= conf.imu_accel_scale;
   const Eigen::Vector3d gravity_body =
       initial_R_G_body.transpose() * Eigen::Vector3d(0.0, 0.0, conf.imu.gravity);
-  std::vector<double> early_stamps(epochs.size());
-  for (std::size_t i = 0; i < epochs.size(); ++i) early_stamps[i] = epochs[i].stamp;
   const bool moving_start = startsMoving(early_stamps, initial_positions);
   Eigen::Vector3d static_ba = Eigen::Vector3d::Zero();
   if (!moving_start) {
@@ -4709,6 +4772,7 @@ RunResult runGnssInertialLidar4sConf(const Conf& conf, const std::string& repo_r
   vio_options.gnss_code_huber_delta = conf.gnss_code_huber;
   vio_options.gnss_position_sigma = conf.gnss_position_sigma;
   vio_options.gnss_yaw_sigma = 0.0;
+  vio_options.gnss_gauge_rot_sigma = conf.gnss_gauge_rot_deg * 3.14159265358979323846 / 180.0;
   vio_options.gnss_float_ambiguity = conf.gnss_float_ambiguity;  // float ambiguity; fixed arcs use ambiguity_fixed
   vio_options.gnss_phase_gate = 1.0;
   vio_options.gnss_ambiguity_prior_sigma = conf.gnss_ambiguity_prior;  // prior sigma for unfixed phase bias

@@ -76,7 +76,10 @@ class EdgePointLine : public g2o::BaseBinaryEdge<2, Eigen::Vector4d, ORB_SLAM3::
     const double n_i = std::sqrt(l_i.x() * l_i.x() + l_i.y() * l_i.y());
     _error(0) = n_j > 1e-12 ? x_j.dot(l_j) / n_j : 0.0;
     _error(1) = n_i > 1e-12 ? x_i.dot(l_i) / n_i : 0.0;
+    line_norm_ = std::min(n_j, n_i) / std::max(F.norm(), 1e-12);
   }
+
+  double lineNorm() const { return line_norm_; }
 
   /// Numeric residual Jacobians w.r.t. the two body-frame 6-DoF pose updates.
   void computeJacobians(Eigen::Matrix<double, 2, 6>* Ji, Eigen::Matrix<double, 2, 6>* Jj) {
@@ -117,6 +120,7 @@ class EdgePointLine : public g2o::BaseBinaryEdge<2, Eigen::Vector4d, ORB_SLAM3::
   Eigen::Matrix3d K_ = Eigen::Matrix3d::Identity();
   Eigen::Matrix3d K_inv_ = Eigen::Matrix3d::Identity();
   Eigen::Matrix4d T_sc_ = Eigen::Matrix4d::Identity();
+  mutable double line_norm_ = 1.0;
 };
 
 /// Point-line factors for 20 Hz observations over 10 Hz states.  Camera poses are interpolated from
@@ -151,6 +155,8 @@ class EdgePointLineInterp2
 
   bool read(std::istream&) override { return false; }
   bool write(std::ostream&) const override { return false; }
+
+  double lineNorm() const { return line_norm_; }
 
   void computeError() override {
     const auto* vi = static_cast<const ORB_SLAM3::VertexPose*>(_vertices[0]);
@@ -200,6 +206,7 @@ class EdgePointLineInterp2
     Eigen::Vector2d e;
     e(0) = n_j > 1e-12 ? x_j.dot(l_j) / n_j : 0.0;
     e(1) = n_i > 1e-12 ? x_i.dot(l_i) / n_i : 0.0;
+    line_norm_ = std::min(n_j, n_i) / std::max(F.norm(), 1e-12);
     return e;
   }
 
@@ -228,6 +235,7 @@ class EdgePointLineInterp2
   Eigen::Matrix4d T_sc_ = Eigen::Matrix4d::Identity();
   double prev_ratio_ = 0.0;
   double curr_ratio_ = 1.0;
+  mutable double line_norm_ = 1.0;
 };
 
 class EdgePointLineInterp3 : public g2o::BaseMultiEdge<2, Eigen::Vector4d> {
@@ -250,6 +258,8 @@ class EdgePointLineInterp3 : public g2o::BaseMultiEdge<2, Eigen::Vector4d> {
 
   bool read(std::istream&) override { return false; }
   bool write(std::ostream&) const override { return false; }
+
+  double lineNorm() const { return line_norm_; }
 
   void computeError() override {
     const auto* v0 = static_cast<const ORB_SLAM3::VertexPose*>(_vertices[0]);
@@ -303,6 +313,7 @@ class EdgePointLineInterp3 : public g2o::BaseMultiEdge<2, Eigen::Vector4d> {
     Eigen::Vector2d e;
     e(0) = n_j > 1e-12 ? x_j.dot(l_j) / n_j : 0.0;
     e(1) = n_i > 1e-12 ? x_i.dot(l_i) / n_i : 0.0;
+    line_norm_ = std::min(n_j, n_i) / std::max(F.norm(), 1e-12);
     return e;
   }
 
@@ -331,6 +342,7 @@ class EdgePointLineInterp3 : public g2o::BaseMultiEdge<2, Eigen::Vector4d> {
   Eigen::Matrix4d T_sc_ = Eigen::Matrix4d::Identity();
   double prev_ratio_ = 0.0;
   double curr_ratio_ = 1.0;
+  mutable double line_norm_ = 1.0;
 };
 
 }  // namespace gio

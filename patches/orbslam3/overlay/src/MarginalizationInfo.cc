@@ -342,10 +342,7 @@ bool MarginalizationInfo::preMarginalize(const std::vector<MarginalizationState>
     b_ += -robust_weight * J.transpose() * (omega * error);
   }
 
-  // 2b) the previous prior.  Its cost is 0.5*delta'*P*delta + b'*delta about the prior's reference.
-  // The retained states may have moved since that reference, so the gradient at the current estimate is
-  // P*delta + b, not b alone.  Without the P*delta term the prior silently re-linearises itself at the
-  // wrong point and fights the factors it is meant to summarise.
+  // 2b) the previous prior, mapped into the current state tangent with its manifold Jacobians.
   if (has_input_prior_) {
     const Eigen::MatrixXd& P = input_prior_.info;
     Eigen::VectorXd delta_prior = Eigen::VectorXd::Zero(input_prior_.dimension());
@@ -354,26 +351,49 @@ bool MarginalizationInfo::preMarginalize(const std::vector<MarginalizationState>
       return false;
     }
     const Eigen::VectorXd Pdelta = P * delta_prior;
+    std::vector<int> prior_offsets(input_prior_.states.size(), 0);
+    int running_offset = 0;
+    for (std::size_t a = 0; a < input_prior_.states.size(); ++a) {
+      prior_offsets[a] = running_offset;
+      running_offset += input_prior_.states[a].local_size;
+    }
+    std::vector<Eigen::MatrixXd> prior_jac(input_prior_.states.size());
+    for (std::size_t a = 0; a < input_prior_.states.size(); ++a) {
+      if (input_prior_index_[a] < 0) continue;
+      const int size = input_prior_.states[a].local_size;
+      const int offset = prior_offsets[a];
+      if (size == 6) {
+        const auto* pose = static_cast<const VertexPose*>(states_[input_prior_index_[a]].vertex);
+        if (pose == nullptr) return false;
+        const Eigen::Vector3d r_ref = input_prior_.reference.segment<3>(offset);
+        const Eigen::Vector3d er = delta_prior.segment<3>(offset);
+        const Eigen::Matrix3d R_rel = ExpSO3(r_ref).transpose() * pose->estimate().Rwb;
+        prior_jac[a] = Eigen::MatrixXd::Zero(6, 6);
+        prior_jac[a].block<3, 3>(0, 0) = InverseRightJacobianSO3(er);
+        prior_jac[a].block<3, 3>(3, 3) = R_rel;
+      } else {
+        prior_jac[a] = Eigen::MatrixXd::Identity(size, size);
+      }
+    }
 
     for (std::size_t a = 0; a < input_prior_.states.size(); ++a) {
       if (input_prior_index_[a] < 0) continue;
-      int prior_offset_a = 0;
-      for (std::size_t i = 0; i < a; ++i) prior_offset_a += input_prior_.states[i].local_size;
+      const int prior_offset_a = prior_offsets[a];
       const int dense_a = DenseOffset(states_, input_prior_index_[a]);
       const int size_a = input_prior_.states[a].local_size;
-
-      // b_ is the NEGATIVE gradient.  The prior's gradient at the current delta is g = -b + P*delta, so its
-      // negative gradient is b - P*delta.
+      const Eigen::MatrixXd& Ja = prior_jac[a];
       b_.segment(dense_a, size_a) +=
-          input_prior_.residual.segment(prior_offset_a, size_a) - Pdelta.segment(prior_offset_a, size_a);
+          Ja.transpose() * (input_prior_.residual.segment(prior_offset_a, size_a) -
+                            Pdelta.segment(prior_offset_a, size_a));
 
       for (std::size_t c = 0; c < input_prior_.states.size(); ++c) {
         if (input_prior_index_[c] < 0) continue;
-        int prior_offset_c = 0;
-        for (std::size_t i = 0; i < c; ++i) prior_offset_c += input_prior_.states[i].local_size;
+        const int prior_offset_c = prior_offsets[c];
         const int dense_c = DenseOffset(states_, input_prior_index_[c]);
         const int size_c = input_prior_.states[c].local_size;
-        H_.block(dense_a, dense_c, size_a, size_c) += P.block(prior_offset_a, prior_offset_c, size_a, size_c);
+        const Eigen::MatrixXd& Jc = prior_jac[c];
+        H_.block(dense_a, dense_c, size_a, size_c) +=
+            Ja.transpose() * P.block(prior_offset_a, prior_offset_c, size_a, size_c) * Jc;
       }
     }
   }

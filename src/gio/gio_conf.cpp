@@ -171,6 +171,12 @@ bool parseGnssKey(const std::string& key, const std::string& value, Conf* out) {
     }
     return true;
   }
+  if (key == "gnss_gauge_rot_deg") {
+    double v = 0.0;
+    if (parseDouble(value, &v) && v >= 0.01 && v <= 90.0) out->gnss_gauge_rot_deg = v;
+    else out->warnings.push_back(key + " = " + value + " expects a value in [0.01, 90]");
+    return true;
+  }
   if (key == "gnss_yaw_sigma_deg") {
     double v = 0.0;
     if (parseDouble(value, &v) && v >= 0.0 && v <= 30.0) {
@@ -581,10 +587,10 @@ bool loadConf(const std::string& path, Conf* out, std::string* error) {
     }
     if (key == "gnss_lidar_4s_visual_keyframe") {
       double v = 0.0;
-      if (parseDouble(value, &v) && v >= 1.0 && v <= 20.0) {
+      if (parseDouble(value, &v) && v >= 0.0 && v <= 20.0) {
         out->gnss_lidar_4s_visual_keyframe = static_cast<int>(v);
       } else {
-        out->warnings.push_back(key + " = " + value + " wants an integer in [1, 20]");
+        out->warnings.push_back(key + " = " + value + " wants an integer in [0, 20]");
       }
       continue;
     }
@@ -1254,12 +1260,15 @@ bool loadConf(const std::string& path, Conf* out, std::string* error) {
       } else {
         out->warnings.push_back(key + " expects a value in [0.01, 30] deg");
       }
-    } else if (key == "epipolar_vio_visual_sigma") {
+    } else if (key == "epipolar_vio_visual_sigma" || key == "epipolar_vio_visual_huber") {
       double v = 0.0;
-      if (parseDouble(value, &v) && v >= 0.05 && v <= 20.0) {
-        out->epipolar_vio_visual_sigma = v;
+      const bool valid = parseDouble(value, &v) &&
+                         (key == "epipolar_vio_visual_huber" || (v >= 0.05 && v <= 200.0));
+      if (valid) {
+        if (key == "epipolar_vio_visual_huber") out->epipolar_vio_visual_huber = v;
+        else out->epipolar_vio_visual_sigma = v;
       } else {
-        out->warnings.push_back(key + " expects a value in [0.05, 20]");
+        out->warnings.push_back(key + " = " + value + " wants a valid number");
       }
     } else if (key == "epipolar_vio_bias_sigma") {
       double v = 0.0;

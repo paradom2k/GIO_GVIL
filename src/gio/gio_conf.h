@@ -301,6 +301,7 @@ struct Conf {
   double epipolar_vio_vo_prior_trans = 0.05;     ///< metres
   double epipolar_vio_vo_prior_rot_deg = 0.5;    ///< degrees
   double epipolar_vio_visual_sigma = 1.0;
+  double epipolar_vio_visual_huber = 0.0;
   double epipolar_vio_bias_sigma = 0.1;
     /// Hold IMU biases constant in the epipolar VIO window.
   bool epipolar_vio_fix_biases = false;
@@ -348,6 +349,8 @@ struct Conf {
   double gnss_weight = 1.0;
     /// RTK antenna-position factor sigma (m); 0 disables it.
   double gnss_position_sigma = 0.0;
+  /// Rotation sigma (degrees) of the free-oldest GNSS gauge prior.
+  double gnss_gauge_rot_deg = 2.0;
     /// Yaw-only prior sigma (degrees); 0 disables it.
   double gnss_yaw_sigma_deg = 0.0;
     /// Carrier-phase arc reset threshold (m).

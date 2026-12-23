@@ -48,6 +48,8 @@ struct VioOptions {
   bool use_initial_velocity = false;
   Eigen::Vector3d initial_velocity = Eigen::Vector3d::Zero();
   double visual_sigma = 1.0;
+  /// Huber threshold in pixels; <= 0 uses 1.345 * visual_sigma.
+  double visual_huber_delta = 0.0;
   double bias_prior_sigma = 0.1;
   /// Partial marginalization: retained factors are re-evaluated, the oldest pose is fixed at its VO
   /// pose, and the dropped frame's velocity/biases are carried as a 15-state Schur prior.

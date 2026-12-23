@@ -55,6 +55,9 @@ IGS/MGEX station at Wuhan University, Wuhan, China) were obtained from the GNSS 
 Helmholtz Centre for Geosciences (GFZ Data Services; Ramatschi et al., 2019;
 https://doi.org/10.5880/GFZ.1.1.2020.001)."  See the Ramatschi et al. (2019) entry in Citation.
 
+The original dataset does not provide undistorted images. The images in our packaged datasets have been
+undistorted, and the provided camera parameters correspond to the undistorted images.
+
 ## What runs
 
 |Family|`mode` values|Measurements|Delivered config examples|

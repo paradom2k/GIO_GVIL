@@ -955,13 +955,8 @@ Eigen::MatrixXd EdgeMarginalizationPrior::computeJacobian() const
 
 void EdgeMarginalizationPrior::linearizeOplus()
 {
-    // A marginalized prior is frozen at its reference: its cost is quadratic in the local update measured
-    // from that reference, so the derivative the optimizer needs is the identity in those local
-    // coordinates, not the manifold derivative re-evaluated at the current (moved) estimate.  Relinearizing
-    // it with InverseRightJacobianSO3/R_ref'R is the classic marginalization inconsistency: the eliminated
-    // factors get a new linearization point that their frozen information was never computed at (measured:
-    // the synthetic NEES rose to ~8000 and the 4Seasons 60 s trajectory drifted to 114.8 m).  The exact
-    // manifold Jacobian is still available from computeJacobian() for the error/cost checks.
+    // Use the manifold derivative of the prior error; the identity is valid only at the reference.
+    const Eigen::MatrixXd J = computeJacobian();
     int base = 0;
     for (std::size_t i = 0; i < _vertices.size(); ++i) {
         g2o::OptimizableGraph::Vertex* vertex = static_cast<g2o::OptimizableGraph::Vertex*>(_vertices[i]);
@@ -969,8 +964,9 @@ void EdgeMarginalizationPrior::linearizeOplus()
         const int local = vertex->dimension();
         const int size = _localSizes[i];
         _jacobianOplus[i].setZero();
-        if (!vertex->fixed() && size == local && base + size <= kMaxPriorDim) {
-            _jacobianOplus[i].block(base, 0, size, local) = Eigen::MatrixXd::Identity(size, local);
+        if (!vertex->fixed() && size == local && base + size <= kMaxPriorDim &&
+            base + size <= J.rows() && base + size <= J.cols()) {
+            _jacobianOplus[i].block(base, 0, size, local) = J.block(base, base, size, local);
         }
         base += size;
     }

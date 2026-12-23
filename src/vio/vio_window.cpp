@@ -687,6 +687,10 @@ void VioWindow::optimise() {
   // velocity/bias information.
   const int first_interval = (full_slide && use_prior) ? n - 1 : 1;
   const double sigma = std::max(0.1, options_.visual_sigma);
+  const double visual_delta =
+      options_.visual_huber_delta > 0.0 ? options_.visual_huber_delta / sigma : 1.345;
+  // Skip near-epipole matches whose epipolar line direction is ill-conditioned.
+  const double min_line_ratio = 0.15;
   for (int i = std::max(1, first_interval); i < n; ++i) {
     const Frame& frame = frames_[static_cast<std::size_t>(i)];
     // Skip zero-length preintegration; inverting its zero covariance would produce inf/nan.
@@ -795,8 +799,13 @@ void VioWindow::optimise() {
         edge->setMeasurement(match);
         edge->setInformation(Eigen::Matrix2d::Identity() / (sigma * sigma));
         auto* robust = new g2o::RobustKernelHuber();
-        robust->setDelta(1.345 * sigma);
+        robust->setDelta(visual_delta);
         edge->setRobustKernel(robust);
+        edge->computeError();
+        if (!edge->error().allFinite() || edge->lineNorm() < min_line_ratio) {
+          delete edge;
+          continue;
+        }
         optimizer.addEdge(edge);
         visual_edges.emplace_back(edge, i);
       }
@@ -814,8 +823,13 @@ void VioWindow::optimise() {
           edge->setVertex(2, refs[static_cast<std::size_t>(i)].pose);
           edge->setInformation(Eigen::Matrix2d::Identity() / (sigma * sigma));
           auto* robust = new g2o::RobustKernelHuber();
-          robust->setDelta(1.345 * sigma);
+          robust->setDelta(visual_delta);
           edge->setRobustKernel(robust);
+          edge->computeError();
+          if (!edge->error().allFinite() || edge->lineNorm() < min_line_ratio) {
+            delete edge;
+            continue;
+          }
           optimizer.addEdge(edge);
           visual_interp3_edges.emplace_back(edge, i);
         } else {
@@ -825,8 +839,13 @@ void VioWindow::optimise() {
           edge->setVertex(1, refs[static_cast<std::size_t>(i)].pose);
           edge->setInformation(Eigen::Matrix2d::Identity() / (sigma * sigma));
           auto* robust = new g2o::RobustKernelHuber();
-          robust->setDelta(1.345 * sigma);
+          robust->setDelta(visual_delta);
           edge->setRobustKernel(robust);
+          edge->computeError();
+          if (!edge->error().allFinite() || edge->lineNorm() < min_line_ratio) {
+            delete edge;
+            continue;
+          }
           optimizer.addEdge(edge);
           visual_interp2_edges.emplace_back(edge, i);
         }
@@ -1514,6 +1533,24 @@ void VioWindow::optimise() {
     edge->setInformation(gauge_information);
     optimizer.addEdge(edge);
     vo_priors.emplace_back(edge, 0);
+  }
+
+  // Anchor every frame's rotation to its IMU-propagated gauge orientation.
+  if (options_.gnss && options_.gnss_gauge_rot_sigma > 0.0) {
+    Eigen::Matrix<double, 6, 6> rot_information = Eigen::Matrix<double, 6, 6>::Zero();
+    const double rot_sigma = std::max(1e-4, options_.gnss_gauge_rot_sigma);
+    rot_information.block<3, 3>(0, 0) = Eigen::Matrix3d::Identity() / (rot_sigma * rot_sigma);
+    for (int i = 1; i < n; ++i) {
+      if (!frames_[static_cast<std::size_t>(i)].has_gnss_position) continue;
+      Eigen::Matrix<double, 6, 1> reference;
+      reference.head<3>() = ORB_SLAM3::LogSO3(frames_[static_cast<std::size_t>(i)].vo_pose.Rwb);
+      reference.tail<3>() = frames_[static_cast<std::size_t>(i)].vo_pose.twb;
+      auto* edge = new ORB_SLAM3::EdgePriorPose(reference);
+      edge->setVertex(0, refs[static_cast<std::size_t>(i)].pose);
+      edge->setInformation(rot_information);
+      optimizer.addEdge(edge);
+      vo_priors.emplace_back(edge, i);
+    }
   }
 
   // Stationary frames get a zero-velocity prior; the full slide adds only the newest frame's prior.
@@ -2440,6 +2477,21 @@ void VioWindow::optimise() {
       *block = J.transpose() * omega * J;
       return true;
     }
+    if (auto* vb = dynamic_cast<EdgePriorVelocityBias*>(mutable_edge)) {
+      vb->computeError();
+      *error = Eigen::Map<const Eigen::VectorXd>(vb->errorData(), 6);
+      const Eigen::MatrixXd omega =
+          Eigen::Map<const Eigen::MatrixXd>(vb->informationData(), 6, 6);
+      Eigen::MatrixXd Jv = Eigen::MatrixXd::Zero(6, 3);
+      Eigen::MatrixXd Ja = Eigen::MatrixXd::Zero(6, 3);
+      Jv.topRows<3>() = Eigen::Matrix3d::Identity();
+      Ja.bottomRows<3>() = Eigen::Matrix3d::Identity();
+      jacobians->resize(2);
+      (*jacobians)[0] = Jv;
+      (*jacobians)[1] = Ja;
+      *block = Jv.transpose() * omega * Jv;
+      return true;
+    }
     if (auto* v2 = dynamic_cast<EdgePointLineInterp2*>(mutable_edge)) {
       v2->computeError();
       *error = Eigen::Map<const Eigen::VectorXd>(v2->errorData(), 2);
@@ -2606,6 +2658,13 @@ void VioWindow::optimise() {
     if (full_slide || entry.second == 0 ||
         (block_group && entry.second <= drop_count)) marg.addEdge(entry.first, {});
   }
+  for (const auto& entry : velocity_bias_priors) {
+    if (full_slide || entry.second == 1 ||
+        (block_group && entry.second <= drop_count)) marg.addEdge(entry.first, {});
+  }
+  for (const auto& entry : slide_velocity_priors) marg.addEdge(entry.first, {});
+  for (const auto& entry : slide_bg_priors) marg.addEdge(entry.first, {});
+  for (const auto& entry : slide_ba_priors) marg.addEdge(entry.first, {});
 
   // First-estimate Jacobians: full slide linearizes retained factors at the states' first estimates,
   // matching the prior's reference.
